@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% from "_macros.html" import table, csrf with context %}{% block title %}Lab Samples{% endblock %}{% block content %}
+<h1>Lab Samples</h1><div class="card">{% call(r) table(cols, rows) %}
+{% if r[6] == 'Completed' %}<span class="hint">&#10003; Locked</span>{% else %}
+{% for st in ['Collected','In Progress','Rejected'] %}<form method="post">{{ csrf() }}<input type="hidden" name="id" value="{{ r[0] }}"><input type="hidden" name="status" value="{{ st }}"><button class="btn sm {{ 'red' if st == 'Rejected' else 'ghost' }}">{{ st }}</button></form>{% endfor %}{% endif %}
+{% endcall %}</div>{% endblock %}

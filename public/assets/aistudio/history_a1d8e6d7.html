@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "_macros.html" import table with context %}{% block title %}Patient History{% endblock %}{% block content %}
+<h1>Patient History</h1>
+<div class="card"><form method="get" class="row"><div><label>Patient ID</label><input name="pid" value="{{ raw }}" inputmode="numeric" required></div><button class="btn">Show full history</button></form></div>
+{% if patient %}<div class="card"><h2>{{ patient[1] }} {{ patient[2] }} <span class="chip" >ID {{ patient[0] }}</span></h2>
+<div class="kv"><div><span>Date of birth</span>{{ patient[3] }}</div><div><span>Gender</span>{{ patient[4] }}</div><div><span>Phone</span>{{ patient[5] }}</div></div></div>
+<div class="card">{{ table(cols, rows, "No visits recorded for this patient.") }}</div>{% endif %}
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% from "_macros.html" import table, csrf, datalist with context %}{% block title %}Test Orders{% endblock %}{% block content %}
+<h1>Test Orders</h1>{{ datalist('dl-visits', visits) }}
+<div class="card"><h2>Order a lab test</h2><form method="post" class="grid">{{ csrf() }}
+<div><label>Visit (type or choose)</label><input name="appt" list="dl-visits" placeholder="Type patient name or visit..." autocomplete="off" required></div>
+<div><label>Test</label><select name="test" required><option value="">Choose...</option>{% for i, n in tests %}<option value="{{ i }}">{{ n }}</option>{% endfor %}</select></div>
+<div><label>Clinical note</label><input name="note"></div><div><button class="btn">Order test</button></div></form></div>
+<div class="card">{{ table(cols, rows) }}</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Login{% endblock %}{% block content %}
+<div class="center"><div class="card login"><h1>{{ 'Staff Login' if staff else 'Patient Portal' }}</h1>
+<p class="sub">{{ 'Sign in with your staff username' if staff else 'Sign in with your Patient ID to see your results' }}</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<label>{{ 'Username' if staff else 'Patient ID' }}</label>
+<input name="username" required autofocus autocomplete="username" {% if not staff %}inputmode="numeric" pattern="[0-9]+" placeholder="e.g. 3"{% endif %}>
+<label style="margin-top:10px">Password</label><input type="password" name="password" required autocomplete="current-password">
+<button class="btn">Login</button></form>
+<p class="hint" style="text-align:center">{% if not staff %}<a href="{{ url_for('forgot') }}">Forgot password?</a> &middot; <a href="{{ url_for('register') }}">New patient? Register &amp; book</a><br>{% endif %}
+<a href="{{ url_for('patient_login' if staff else 'login') }}">{{ 'Patient? Go to the Patient Portal' if staff else 'Staff? Go to Staff Login' }}</a> &middot; <a href="{{ url_for('home') }}">Home</a></p></div></div>
+{% endblock %}

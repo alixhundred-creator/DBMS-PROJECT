@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% from "_macros.html" import table, timings_table with context %}{% block title %}My Results{% endblock %}{% block content %}
+{% if me %}<h1>Hello, {{ me[1] }} {{ me[2] }}</h1>
+<div class="card"><div class="kv"><div><span>Patient ID</span>{{ me[0] }}</div><div><span>Date of birth</span>{{ me[3] }}</div><div><span>Gender</span>{{ me[4] }}</div><div><span>Phone</span>{{ me[5] }}</div></div></div>{% endif %}
+<div class="card"><div class="row" style="justify-content:space-between"><h2>My lab results</h2><button class="btn sm noprint" onclick="window.print()">Print / Save as PDF</button></div>
+{{ table(results[0], results[1], "No results are available yet.") }}</div>
+{% if pending[1] %}<div class="card"><h2>Tests in progress</h2>{{ table(pending[0], pending[1]) }}</div>{% endif %}
+<div class="card noprint"><h2>Book an appointment</h2>
+<form method="get" class="grid"><div><label>Doctor</label><select name="doctor" required><option value="">Choose...</option>{% for i, n in doctors %}<option value="{{ i }}" {{ 'selected' if doc == i|string }}>{{ n }}</option>{% endfor %}</select></div>
+<div><label>Date</label><input type="date" name="date" value="{{ ds or today }}" min="{{ today }}" required></div><div><button class="btn">Show free slots</button></div></form>
+{% if slots is not none %}<form method="post" action="{{ url_for('portal_book') }}" style="margin-top:14px"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="doctor" value="{{ doc }}"><input type="hidden" name="date" value="{{ ds }}">
+{% if slots %}<label>Choose a time</label><div class="slots">{% for t in slots %}<label class="slot"><input type="radio" name="time" value="{{ t }}" required><span>{{ t }}</span></label>{% endfor %}</div>
+<div class="row" style="margin-top:12px"><div><label>Reason (optional)</label><input name="reason"></div><button class="btn">Confirm booking</button></div>
+{% else %}<p class="hint">No free slots on this day. Check the doctors' timings below and try another date.</p>{% endif %}</form>{% endif %}</div>
+<div class="card"><h2>My appointments</h2>{{ table(appts[0], appts[1], "No appointments yet.") }}</div>
+<div class="card noprint"><h2>Doctors' timings</h2>{{ timings_table(timings) }}</div>
+<div class="card noprint"><h2>Change my password</h2><form method="post" action="{{ url_for('portal_password') }}" class="grid"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<div><label>Current password</label><input type="password" name="current" required></div><div><label>New password</label><input type="password" name="new" required minlength="6"></div>
+<div><label>Confirm new password</label><input type="password" name="confirm" required minlength="6"></div><div><button class="btn">Change password</button></div></form></div>
+<p class="hint">If a result looks unusual, please speak to your doctor. This page is for information only.</p>
+{% endblock %}

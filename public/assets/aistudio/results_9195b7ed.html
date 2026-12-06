@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% from "_macros.html" import table, csrf, datalist with context %}{% block title %}Results{% endblock %}{% block content %}
+<h1>Results</h1>{{ datalist('dl-orders', choices) }}
+<div class="card"><h2>Enter result</h2><form method="post" class="grid">{{ csrf() }}
+<div><label>Test order (type or choose)</label><input name="order" list="dl-orders" placeholder="Type order or patient..." autocomplete="off" required></div>
+<div><label>Result value</label><input name="value" required></div>
+<div><label>Flag</label><select name="flag"><option>Normal</option><option>Low</option><option>High</option><option>Abnormal</option></select></div>
+<div><label>Remarks</label><input name="remarks"></div><div><button class="btn">Save result</button></div></form>
+<p class="hint">Only collected samples appear here. The database blocks results for uncollected samples.</p></div>
+<div class="card">{{ table(cols, rows) }}</div>{% endblock %}

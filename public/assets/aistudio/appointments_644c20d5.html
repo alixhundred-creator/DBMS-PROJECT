@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% from "_macros.html" import table, csrf, datalist with context %}{% block title %}Appointments{% endblock %}{% block content %}
+<h1>Appointments</h1>
+{{ datalist('dl-patients', patients) }}{{ datalist('dl-doctors', doctors) }}
+{% if role in ('Receptionist','Administrator') %}
+<div class="card"><h2>Book appointment</h2><form method="post" class="grid">{{ csrf() }}<input type="hidden" name="action" value="book">
+<div><label>Patient (type or choose)</label><input name="patient" list="dl-patients" placeholder="Type name or ID..." autocomplete="off" required></div>
+<div><label>Physician (type or choose)</label><input name="doctor" list="dl-doctors" placeholder="Type name..." autocomplete="off" required></div>
+<div><label>Date</label><input type="date" name="date" value="{{ today }}" required></div><div><label>Time</label><input type="time" name="time" required></div>
+<div><label>Reason</label><input name="reason"></div><div><button class="btn">Book appointment</button></div></form></div>{% endif %}
+<div class="card">{% call(r) table(cols, rows) %}
+{% for label, st in [('Check-in','Checked-In'),('Completed','Completed'),('Cancel','Cancelled'),('No-show','No-Show')] %}
+<form method="post">{{ csrf() }}<input type="hidden" name="action" value="status"><input type="hidden" name="id" value="{{ r[0] }}"><input type="hidden" name="status" value="{{ st }}"><button class="btn sm ghost">{{ label }}</button></form>{% endfor %}
+<details class="edit"><summary class="btn sm">Edit</summary>
+<form method="post" class="editgrid">{{ csrf() }}<input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="{{ r[0] }}">
+{% if role in ('Receptionist','Administrator') %}
+<div><label>Date</label><input type="date" name="date" value="{{ r[1]|fmt }}" required></div>
+<div><label>Time</label><input type="time" name="time" value="{{ r[2]|fmt }}" required></div>
+<div><label>Physician (now: {{ r[4] }})</label><input name="doctor" list="dl-doctors" placeholder="Leave empty to keep" autocomplete="off"></div>
+<div><label>Reason</label><input name="reason" value="{{ r[6]|fmt }}"></div>{% endif %}
+{% if role in ('Physician','Administrator') %}<div><label>Diagnosis</label><input name="diagnosis" value="{{ r[7]|fmt }}"></div>{% endif %}
+<div><button class="btn sm">Save changes</button></div></form></details>
+{% endcall %}</div>
+{% endblock %}

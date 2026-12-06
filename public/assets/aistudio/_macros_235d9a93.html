@@ -1,0 +1,13 @@
+{% macro table(cols, rows, empty="No records found.") %}
+<div class="tablewrap"><table>
+<thead><tr>{% for c in cols %}<th>{{ c.replace('_',' ').title() }}</th>{% endfor %}{% if caller %}<th>Actions</th>{% endif %}</tr></thead>
+<tbody>
+{% for r in rows %}<tr>
+{% for v in r %}{% set s = v|fmt %}<td>{% if s in badges %}<span class="badge {{ badges[s] }}">{{ s }}</span>{% else %}{{ s }}{% endif %}</td>{% endfor %}
+{% if caller %}<td class="actions">{{ caller(r) }}</td>{% endif %}
+</tr>{% else %}<tr><td colspan="{{ cols|length + 1 }}" class="empty">{{ empty }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
+{% macro datalist(id, items) %}<datalist id="{{ id }}">{% for it in items %}<option value="{{ it[1] }}">{% endfor %}</datalist>{% endmacro %}
+{% macro timings_table(timings) %}{{ table(["doctor","specialization","day","from_time","to_time"], timings[1], "No timings set.") }}{% endmacro %}

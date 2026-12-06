@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% from "_macros.html" import timings_table with context %}{% block title %}Register & Book{% endblock %}{% block content %}
+{% if not role %}<p><a href="{{ url_for('home') }}">&larr; Home</a></p>{% endif %}
+<h1>Register &amp; Book an Appointment</h1>
+<div class="card"><form method="post" class="grid"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<div><label>First name</label><input name="first" value="{{ form.get('first','') }}" required></div><div><label>Last name</label><input name="last" value="{{ form.get('last','') }}" required></div>
+<div><label>Date of birth</label><input type="date" name="dob" value="{{ form.get('dob','') }}" required></div>
+<div><label>Gender</label><select name="gender"><option>Male</option><option>Female</option><option>Other</option></select></div>
+<div><label>Phone</label><input name="phone" value="{{ form.get('phone','') }}" required></div><div><label>Email</label><input type="email" name="email" value="{{ form.get('email','') }}"></div>
+<div><label>Address</label><input name="address" value="{{ form.get('address','') }}"></div>
+<div><label>Doctor</label><select name="doctor" required><option value="">Choose...</option>{% for i, n in doctors %}<option value="{{ i }}" {{ 'selected' if form.get('doctor') == i|string }}>{{ n }}</option>{% endfor %}</select></div>
+<div><label>Appointment date</label><input type="date" name="date" min="{{ today }}" value="{{ form.get('date', today) }}" required></div>
+<div><label>Time (30-minute slots)</label><input type="time" name="time" step="1800" value="{{ form.get('time','') }}" required></div>
+<div><label>Reason</label><input name="reason" value="{{ form.get('reason','') }}"></div><div><button class="btn">Register &amp; book</button></div></form>
+<p class="hint">You will get a Patient ID and a temporary password to see your results online.</p></div>
+<div class="card"><h2>Doctors' timings</h2>{{ timings_table(timings) }}</div>{% endblock %}

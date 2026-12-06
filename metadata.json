@@ -1,0 +1,8 @@
+{
+  "name": "MediTrace",
+  "description": "Integrated Clinic Appointment & Laboratory Sample Tracking System",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
