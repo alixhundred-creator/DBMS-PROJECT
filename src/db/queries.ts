@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { getDb, getPool, isPostgresConfigured } from './index.ts';
 import {
   appointments,
   labResults,
@@ -34,6 +34,16 @@ export class HttpError extends Error {
   }
 }
 
+function requireConfiguredDb() {
+  if (!isPostgresConfigured()) {
+    throw new HttpError(
+      503,
+      'Neon Postgres DATABASE_URL is not configured yet in .env.local or AI Studio Secrets.'
+    );
+  }
+  return getDb();
+}
+
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -65,17 +75,120 @@ function toSafeUser(row: typeof users.$inferSelect): UserAccount {
     username: row.username,
     full_name: row.full_name,
     role: row.role as UserRole,
-    is_active: row.is_active,
+    is_active: Boolean(row.is_active),
     created_at: row.created_at,
   };
 }
 
 let seedPromise: Promise<void> | null = null;
 
+async function ensureTablesExist(): Promise<void> {
+  const pool = getPool();
+  const ddlStatements = [
+    `CREATE TABLE IF NOT EXISTS users (
+      user_id SERIAL PRIMARY KEY,
+      uid VARCHAR(191) UNIQUE,
+      email VARCHAR(191),
+      username VARCHAR(100) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      full_name VARCHAR(150) NOT NULL,
+      role VARCHAR(50) NOT NULL,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at VARCHAR(32) NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS patients (
+      patient_id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(user_id),
+      first_name VARCHAR(100) NOT NULL,
+      last_name VARCHAR(100) NOT NULL,
+      date_of_birth VARCHAR(32) NOT NULL,
+      gender VARCHAR(20) NOT NULL,
+      phone VARCHAR(40) NOT NULL,
+      email VARCHAR(191),
+      address TEXT,
+      registered_at VARCHAR(32) NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS physicians (
+      physician_id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(user_id),
+      full_name VARCHAR(150) NOT NULL,
+      specialization VARCHAR(120) NOT NULL,
+      phone VARCHAR(40),
+      consultation_fee INTEGER NOT NULL DEFAULT 1500,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE
+    )`,
+    `CREATE TABLE IF NOT EXISTS physician_availability (
+      availability_id SERIAL PRIMARY KEY,
+      physician_id INTEGER NOT NULL REFERENCES physicians(physician_id),
+      day_of_week INTEGER NOT NULL,
+      start_time VARCHAR(16) NOT NULL,
+      end_time VARCHAR(16) NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS appointments (
+      appointment_id SERIAL PRIMARY KEY,
+      patient_id INTEGER NOT NULL REFERENCES patients(patient_id),
+      physician_id INTEGER NOT NULL REFERENCES physicians(physician_id),
+      booked_by INTEGER REFERENCES users(user_id),
+      appointment_date VARCHAR(32) NOT NULL,
+      start_time VARCHAR(16) NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'Scheduled',
+      reason TEXT,
+      diagnosis TEXT,
+      booking_source VARCHAR(32) NOT NULL DEFAULT 'Call',
+      created_at VARCHAR(32) NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS test_types (
+      test_type_id SERIAL PRIMARY KEY,
+      test_name VARCHAR(150) NOT NULL UNIQUE,
+      sample_type VARCHAR(40) NOT NULL,
+      unit VARCHAR(40),
+      reference_range VARCHAR(120),
+      price INTEGER NOT NULL DEFAULT 0,
+      turnaround_hrs INTEGER NOT NULL DEFAULT 24
+    )`,
+    `CREATE TABLE IF NOT EXISTS test_orders (
+      order_id SERIAL PRIMARY KEY,
+      order_ref VARCHAR(40) NOT NULL UNIQUE,
+      appointment_id INTEGER NOT NULL REFERENCES appointments(appointment_id),
+      physician_id INTEGER NOT NULL REFERENCES physicians(physician_id),
+      test_type_id INTEGER NOT NULL REFERENCES test_types(test_type_id),
+      ordered_at VARCHAR(32) NOT NULL,
+      status VARCHAR(40) NOT NULL DEFAULT 'Ordered',
+      clinical_note TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS samples (
+      sample_id SERIAL PRIMARY KEY,
+      barcode VARCHAR(40) NOT NULL UNIQUE,
+      order_id INTEGER NOT NULL UNIQUE REFERENCES test_orders(order_id),
+      collected_by INTEGER REFERENCES users(user_id),
+      collected_at VARCHAR(32),
+      status VARCHAR(40) NOT NULL DEFAULT 'Pending Collection',
+      remarks TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS lab_results (
+      result_id SERIAL PRIMARY KEY,
+      order_id INTEGER NOT NULL UNIQUE REFERENCES test_orders(order_id),
+      result_value VARCHAR(150) NOT NULL,
+      flag VARCHAR(32) NOT NULL DEFAULT 'Normal',
+      remarks TEXT,
+      entered_by INTEGER REFERENCES users(user_id),
+      entered_at VARCHAR(32) NOT NULL
+    )`,
+  ];
+
+  for (const ddl of ddlStatements) {
+    await pool.query(ddl);
+  }
+}
+
 export async function ensureSeedData(): Promise<void> {
+  const db = requireConfiguredDb();
   if (seedPromise) return seedPromise;
+
   seedPromise = (async () => {
     try {
+      await ensureTablesExist();
+
       const existingDocs = await db.select({ id: physicians.physician_id }).from(physicians).limit(1);
       if (existingDocs.length > 0) return;
 
@@ -93,289 +206,181 @@ export async function ensureSeedData(): Promise<void> {
 
         const seedHash = hashPassword(crypto.randomBytes(16).toString('hex'));
 
+        const seedUsersData = [
+          { username: 'clinic_admin', email: OWNER_ADMIN_EMAIL, password_hash: seedHash, full_name: 'Clinic Administrator', role: 'Administrator', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'recep1', email: null, password_hash: seedHash, full_name: 'Sana Malik', role: 'Receptionist', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.ahmed', email: null, password_hash: seedHash, full_name: 'Dr. Ahmed Raza', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.fatima', email: null, password_hash: seedHash, full_name: 'Dr. Fatima Siddiqui', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.kamran', email: null, password_hash: seedHash, full_name: 'Dr. Kamran Ali', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'tech1', email: null, password_hash: seedHash, full_name: 'Imran Qureshi', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'tech2', email: null, password_hash: seedHash, full_name: 'Hina Baig', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'pat_1', email: 'ali.khan@example.com', password_hash: seedHash, full_name: 'Ali Khan', role: 'Patient', is_active: true, created_at: isoMonthDate(4, 10) },
+          { username: 'pat_2', email: 'ayesha.noor@example.com', password_hash: seedHash, full_name: 'Ayesha Noor', role: 'Patient', is_active: true, created_at: isoMonthDate(3, 12) },
+          { username: 'pat_3', email: null, password_hash: seedHash, full_name: 'Ali Hassan', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 8) },
+          { username: 'pat_4', email: null, password_hash: seedHash, full_name: 'Zainab Fatima', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 19) },
+          { username: 'pat_5', email: 'bilal.a@example.com', password_hash: seedHash, full_name: 'Bilal Ahmed', role: 'Patient', is_active: true, created_at: isoMonthDate(1, 5) },
+          { username: 'pat_6', email: null, password_hash: seedHash, full_name: 'Maryam Sheikh', role: 'Patient', is_active: true, created_at: isoMonthDate(0, 2) },
+        ];
+
         const insertedUsers = await tx
           .insert(users)
-          .values([
-            { username: 'clinic_admin', email: OWNER_ADMIN_EMAIL, password_hash: seedHash, full_name: 'Clinic Administrator', role: 'Administrator', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'recep1', email: null, password_hash: seedHash, full_name: 'Sana Malik', role: 'Receptionist', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'dr.ahmed', email: null, password_hash: seedHash, full_name: 'Dr. Ahmed Raza', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'dr.fatima', email: null, password_hash: seedHash, full_name: 'Dr. Fatima Siddiqui', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'dr.kamran', email: null, password_hash: seedHash, full_name: 'Dr. Kamran Ali', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'tech1', email: null, password_hash: seedHash, full_name: 'Imran Qureshi', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'tech2', email: null, password_hash: seedHash, full_name: 'Hina Baig', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
-            { username: 'pat_1', email: 'ali.khan@example.com', password_hash: seedHash, full_name: 'Ali Khan', role: 'Patient', is_active: true, created_at: isoMonthDate(4, 10) },
-            { username: 'pat_2', email: 'ayesha.noor@example.com', password_hash: seedHash, full_name: 'Ayesha Noor', role: 'Patient', is_active: true, created_at: isoMonthDate(3, 12) },
-            { username: 'pat_3', email: null, password_hash: seedHash, full_name: 'Ali Hassan', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 8) },
-            { username: 'pat_4', email: null, password_hash: seedHash, full_name: 'Zainab Fatima', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 19) },
-            { username: 'pat_5', email: 'bilal.a@example.com', password_hash: seedHash, full_name: 'Bilal Ahmed', role: 'Patient', is_active: true, created_at: isoMonthDate(1, 5) },
-            { username: 'pat_6', email: null, password_hash: seedHash, full_name: 'Maryam Sheikh', role: 'Patient', is_active: true, created_at: isoMonthDate(0, 2) },
-          ])
-          .returning();
+          .values(seedUsersData)
+          .returning({ id: users.user_id });
+        const userIds = insertedUsers.map((r) => r.id);
 
-        const recepUser = insertedUsers[1];
-        const drAhmedUser = insertedUsers[2];
-        const drFatimaUser = insertedUsers[3];
-        const drKamranUser = insertedUsers[4];
-        const tech1User = insertedUsers[5];
-        const tech2User = insertedUsers[6];
+        const recepUserId = userIds[1];
+        const drAhmedUserId = userIds[2];
+        const drFatimaUserId = userIds[3];
+        const drKamranUserId = userIds[4];
+        const tech1UserId = userIds[5];
+        const tech2UserId = userIds[6];
+
+        const seedPatientsData = [
+          { user_id: userIds[7], first_name: 'Ali', last_name: 'Khan', date_of_birth: '1990-05-14', gender: 'Male', phone: '0311-0000001', email: 'ali.khan@example.com', address: 'Gulshan-e-Iqbal, Karachi', registered_at: isoMonthDate(4, 10) },
+          { user_id: userIds[8], first_name: 'Ayesha', last_name: 'Noor', date_of_birth: '1985-11-02', gender: 'Female', phone: '0311-0000002', email: 'ayesha.noor@example.com', address: 'North Nazimabad, Karachi', registered_at: isoMonthDate(3, 12) },
+          { user_id: userIds[9], first_name: 'Ali', last_name: 'Hassan', date_of_birth: '2001-03-21', gender: 'Male', phone: '0311-0000003', email: null, address: 'Korangi, Karachi', registered_at: isoMonthDate(2, 8) },
+          { user_id: userIds[10], first_name: 'Zainab', last_name: 'Fatima', date_of_birth: '2018-07-09', gender: 'Female', phone: '0311-0000004', email: null, address: 'Saddar, Karachi', registered_at: isoMonthDate(2, 19) },
+          { user_id: userIds[11], first_name: 'Bilal', last_name: 'Ahmed', date_of_birth: '1978-01-30', gender: 'Male', phone: '0311-0000005', email: 'bilal.a@example.com', address: 'DHA Phase 5, Karachi', registered_at: isoMonthDate(1, 5) },
+          { user_id: userIds[12], first_name: 'Maryam', last_name: 'Sheikh', date_of_birth: '1995-09-17', gender: 'Female', phone: '0311-0000006', email: null, address: 'Malir, Karachi', registered_at: isoMonthDate(0, 2) },
+          { user_id: null, first_name: 'Usman', last_name: 'Tariq', date_of_birth: '1988-02-11', gender: 'Male', phone: '0312-4411223', email: 'usman.t@example.com', address: 'Clifton Block 4, Karachi', registered_at: isoMonthDate(1, 18) },
+          { user_id: null, first_name: 'Sadia', last_name: 'Imran', date_of_birth: '1993-08-25', gender: 'Female', phone: '0333-8877661', email: 'sadia.imran@example.com', address: 'PECHS Block 6, Karachi', registered_at: isoMonthDate(0, 4) },
+        ];
 
         const insertedPatients = await tx
           .insert(patients)
-          .values([
-            { user_id: insertedUsers[7].user_id, first_name: 'Ali', last_name: 'Khan', date_of_birth: '1990-05-14', gender: 'Male', phone: '0311-0000001', email: 'ali.khan@example.com', address: 'Gulshan-e-Iqbal, Karachi', registered_at: isoMonthDate(4, 10) },
-            { user_id: insertedUsers[8].user_id, first_name: 'Ayesha', last_name: 'Noor', date_of_birth: '1985-11-02', gender: 'Female', phone: '0311-0000002', email: 'ayesha.noor@example.com', address: 'North Nazimabad, Karachi', registered_at: isoMonthDate(3, 12) },
-            { user_id: insertedUsers[9].user_id, first_name: 'Ali', last_name: 'Hassan', date_of_birth: '2001-03-21', gender: 'Male', phone: '0311-0000003', email: null, address: 'Korangi, Karachi', registered_at: isoMonthDate(2, 8) },
-            { user_id: insertedUsers[10].user_id, first_name: 'Zainab', last_name: 'Fatima', date_of_birth: '2018-07-09', gender: 'Female', phone: '0311-0000004', email: null, address: 'Saddar, Karachi', registered_at: isoMonthDate(2, 19) },
-            { user_id: insertedUsers[11].user_id, first_name: 'Bilal', last_name: 'Ahmed', date_of_birth: '1978-01-30', gender: 'Male', phone: '0311-0000005', email: 'bilal.a@example.com', address: 'DHA Phase 5, Karachi', registered_at: isoMonthDate(1, 5) },
-            { user_id: insertedUsers[12].user_id, first_name: 'Maryam', last_name: 'Sheikh', date_of_birth: '1995-09-17', gender: 'Female', phone: '0311-0000006', email: null, address: 'Malir, Karachi', registered_at: isoMonthDate(0, 2) },
-            { user_id: null, first_name: 'Usman', last_name: 'Tariq', date_of_birth: '1988-02-11', gender: 'Male', phone: '0312-4411223', email: 'usman.t@example.com', address: 'Clifton Block 4, Karachi', registered_at: isoMonthDate(1, 18) },
-            { user_id: null, first_name: 'Sadia', last_name: 'Imran', date_of_birth: '1993-08-25', gender: 'Female', phone: '0333-8877661', email: 'sadia.imran@example.com', address: 'PECHS Block 6, Karachi', registered_at: isoMonthDate(0, 4) },
-          ])
-          .returning();
+          .values(seedPatientsData)
+          .returning({ id: patients.patient_id });
+        const patientIds = insertedPatients.map((r) => r.id);
+
+        const seedPhysiciansData = [
+          { user_id: drAhmedUserId, full_name: 'Dr. Ahmed Raza', specialization: 'General Physician', phone: '0300-1111111', consultation_fee: 1500, is_active: true },
+          { user_id: drFatimaUserId, full_name: 'Dr. Fatima Siddiqui', specialization: 'Internal Medicine', phone: '0300-2222222', consultation_fee: 2000, is_active: true },
+          { user_id: drKamranUserId, full_name: 'Dr. Kamran Ali', specialization: 'Pediatrics', phone: '0300-3333333', consultation_fee: 1800, is_active: true },
+        ];
 
         const insertedPhysicians = await tx
           .insert(physicians)
-          .values([
-            { user_id: drAhmedUser.user_id, full_name: 'Dr. Ahmed Raza', specialization: 'General Physician', phone: '0300-1111111', consultation_fee: 1500, is_active: true },
-            { user_id: drFatimaUser.user_id, full_name: 'Dr. Fatima Siddiqui', specialization: 'Internal Medicine', phone: '0300-2222222', consultation_fee: 2000, is_active: true },
-            { user_id: drKamranUser.user_id, full_name: 'Dr. Kamran Ali', specialization: 'Pediatrics', phone: '0300-3333333', consultation_fee: 1800, is_active: true },
-          ])
-          .returning();
-
-        const [doc1, doc2, doc3] = insertedPhysicians;
+          .values(seedPhysiciansData)
+          .returning({ id: physicians.physician_id });
+        const physicianIds = insertedPhysicians.map((r) => r.id);
+        const [doc1Id, doc2Id, doc3Id] = physicianIds;
 
         await tx.insert(physicianAvailability).values([
-          { physician_id: doc1.physician_id, day_of_week: 1, start_time: '09:00', end_time: '13:00' },
-          { physician_id: doc1.physician_id, day_of_week: 3, start_time: '09:00', end_time: '13:00' },
-          { physician_id: doc1.physician_id, day_of_week: 5, start_time: '09:00', end_time: '13:00' },
-          { physician_id: doc2.physician_id, day_of_week: 2, start_time: '14:00', end_time: '18:00' },
-          { physician_id: doc2.physician_id, day_of_week: 4, start_time: '14:00', end_time: '18:00' },
-          { physician_id: doc3.physician_id, day_of_week: 1, start_time: '10:00', end_time: '14:00' },
-          { physician_id: doc3.physician_id, day_of_week: 6, start_time: '10:00', end_time: '14:00' },
+          { physician_id: doc1Id, day_of_week: 1, start_time: '09:00', end_time: '13:00' },
+          { physician_id: doc1Id, day_of_week: 3, start_time: '09:00', end_time: '13:00' },
+          { physician_id: doc1Id, day_of_week: 5, start_time: '09:00', end_time: '13:00' },
+          { physician_id: doc2Id, day_of_week: 2, start_time: '14:00', end_time: '18:00' },
+          { physician_id: doc2Id, day_of_week: 4, start_time: '14:00', end_time: '18:00' },
+          { physician_id: doc3Id, day_of_week: 1, start_time: '10:00', end_time: '14:00' },
+          { physician_id: doc3Id, day_of_week: 6, start_time: '10:00', end_time: '14:00' },
         ]);
+
+        const seedTestsData = [
+          { test_name: 'Complete Blood Count (CBC)', sample_type: 'Blood', unit: 'g/dL', reference_range: 'Hb 12-17', price: 800, turnaround_hrs: 6 },
+          { test_name: 'Blood Glucose (Fasting)', sample_type: 'Blood', unit: 'mg/dL', reference_range: '70-100', price: 300, turnaround_hrs: 4 },
+          { test_name: 'Lipid Profile', sample_type: 'Blood', unit: 'mg/dL', reference_range: 'Chol < 200', price: 1500, turnaround_hrs: 24 },
+          { test_name: 'Urine Routine Exam', sample_type: 'Urine', unit: null, reference_range: 'Normal', price: 400, turnaround_hrs: 4 },
+          { test_name: 'Liver Function Test (LFT)', sample_type: 'Blood', unit: 'U/L', reference_range: 'ALT 7-56', price: 1200, turnaround_hrs: 24 },
+        ];
 
         const insertedTests = await tx
           .insert(testTypes)
-          .values([
-            { test_name: 'Complete Blood Count (CBC)', sample_type: 'Blood', unit: 'g/dL', reference_range: 'Hb 12-17', price: 800, turnaround_hrs: 6 },
-            { test_name: 'Blood Glucose (Fasting)', sample_type: 'Blood', unit: 'mg/dL', reference_range: '70-100', price: 300, turnaround_hrs: 4 },
-            { test_name: 'Lipid Profile', sample_type: 'Blood', unit: 'mg/dL', reference_range: 'Chol < 200', price: 1500, turnaround_hrs: 24 },
-            { test_name: 'Urine Routine Exam', sample_type: 'Urine', unit: null, reference_range: 'Normal', price: 400, turnaround_hrs: 4 },
-            { test_name: 'Liver Function Test (LFT)', sample_type: 'Blood', unit: 'U/L', reference_range: 'ALT 7-56', price: 1200, turnaround_hrs: 24 },
-          ])
-          .returning();
+          .values(seedTestsData)
+          .returning({ id: testTypes.test_type_id });
+        const testTypeIds = insertedTests.map((r) => r.id);
+        const [ttCbcId, ttGlucoseId, ttLipidId, ttUrineId, ttLftId] = testTypeIds;
+        const [p1, p2, p3, p4, p5, p6, p7, p8] = patientIds;
 
-        const [ttCbc, ttGlucose, ttLipid, ttUrine, ttLft] = insertedTests;
-        const [p1, p2, p3, p4, p5, p6, p7, p8] = insertedPatients;
+        const seedApptsData = [
+          { patient_id: p1, physician_id: doc1Id, booked_by: recepUserId, appointment_date: isoMonthDate(4, 14), start_time: '09:00', status: 'Completed', reason: 'Fatigue and dizziness', diagnosis: 'Suspected anemia; blood work requested.', booking_source: 'Call', created_at: isoMonthDate(4, 13) },
+          { patient_id: p3, physician_id: doc1Id, booked_by: recepUserId, appointment_date: isoMonthDate(3, 18), start_time: '09:30', status: 'Completed', reason: 'Fever for 3 days', diagnosis: 'Viral fever; infection screen requested.', booking_source: 'Walk-in', created_at: isoMonthDate(3, 18) },
+          { patient_id: p2, physician_id: doc2Id, booked_by: recepUserId, appointment_date: isoMonthDate(2, 11), start_time: '14:00', status: 'Completed', reason: 'Routine checkup', diagnosis: 'Monitoring cholesterol and sugar.', booking_source: 'Call', created_at: isoMonthDate(2, 10) },
+          { patient_id: p4, physician_id: doc3Id, booked_by: recepUserId, appointment_date: isoMonthDate(1, 16), start_time: '10:00', status: 'Completed', reason: 'Burning urination', diagnosis: 'Suspected UTI.', booking_source: 'Walk-in', created_at: isoMonthDate(1, 16) },
+          { patient_id: p7, physician_id: doc2Id, booked_by: recepUserId, appointment_date: fiveDaysAgo, start_time: '14:30', status: 'Completed', reason: 'Annual metabolic panel', diagnosis: 'Elevated triglycerides; dietary counseling.', booking_source: 'Call', created_at: fiveDaysAgo },
+          { patient_id: p8, physician_id: doc1Id, booked_by: recepUserId, appointment_date: fourDaysAgo, start_time: '10:00', status: 'Completed', reason: 'Persistent migraine', diagnosis: 'Tension headache; CBC ordered.', booking_source: 'Walk-in', created_at: fourDaysAgo },
+          { patient_id: p5, physician_id: doc2Id, booked_by: recepUserId, appointment_date: threeDaysAgo, start_time: '15:00', status: 'Completed', reason: 'Follow-up liver check', diagnosis: 'Mild fatty liver markers.', booking_source: 'Call', created_at: threeDaysAgo },
+          { patient_id: p2, physician_id: doc1Id, booked_by: recepUserId, appointment_date: twoDaysAgo, start_time: '11:00', status: 'Completed', reason: 'Thyroid & glucose review', diagnosis: 'Glucose stable; continue lifestyle changes.', booking_source: 'Online', created_at: twoDaysAgo },
+          { patient_id: p1, physician_id: doc1Id, booked_by: recepUserId, appointment_date: yesterday, start_time: '09:30', status: 'Completed', reason: 'Hemoglobin follow-up', diagnosis: 'Responding well to iron supplements.', booking_source: 'Call', created_at: yesterday },
+          { patient_id: p5, physician_id: doc2Id, booked_by: recepUserId, appointment_date: today, start_time: '14:30', status: 'Checked-In', reason: 'Follow-up consultation', diagnosis: null, booking_source: 'Walk-in', created_at: today },
+          { patient_id: p6, physician_id: doc1Id, booked_by: recepUserId, appointment_date: today, start_time: '09:00', status: 'Scheduled', reason: 'Recurring headache', diagnosis: null, booking_source: 'Call', created_at: today },
+          { patient_id: p1, physician_id: doc1Id, booked_by: recepUserId, appointment_date: tomorrow, start_time: '09:00', status: 'Scheduled', reason: 'Review of reports', diagnosis: null, booking_source: 'Online', created_at: today },
+        ];
 
         const insertedAppts = await tx
           .insert(appointments)
-          .values([
-            { patient_id: p1.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: isoMonthDate(4, 14), start_time: '09:00', status: 'Completed', reason: 'Fatigue and dizziness', diagnosis: 'Suspected anemia; blood work requested.', booking_source: 'Call', created_at: isoMonthDate(4, 13) },
-            { patient_id: p3.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: isoMonthDate(3, 18), start_time: '09:30', status: 'Completed', reason: 'Fever for 3 days', diagnosis: 'Viral fever; infection screen requested.', booking_source: 'Walk-in', created_at: isoMonthDate(3, 18) },
-            { patient_id: p2.patient_id, physician_id: doc2.physician_id, booked_by: recepUser.user_id, appointment_date: isoMonthDate(2, 11), start_time: '14:00', status: 'Completed', reason: 'Routine checkup', diagnosis: 'Monitoring cholesterol and sugar.', booking_source: 'Call', created_at: isoMonthDate(2, 10) },
-            { patient_id: p4.patient_id, physician_id: doc3.physician_id, booked_by: recepUser.user_id, appointment_date: isoMonthDate(1, 16), start_time: '10:00', status: 'Completed', reason: 'Burning urination', diagnosis: 'Suspected UTI.', booking_source: 'Walk-in', created_at: isoMonthDate(1, 16) },
-            { patient_id: p7.patient_id, physician_id: doc2.physician_id, booked_by: recepUser.user_id, appointment_date: fiveDaysAgo, start_time: '14:30', status: 'Completed', reason: 'Annual metabolic panel', diagnosis: 'Elevated triglycerides; dietary counseling.', booking_source: 'Call', created_at: fiveDaysAgo },
-            { patient_id: p8.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: fourDaysAgo, start_time: '10:00', status: 'Completed', reason: 'Persistent migraine', diagnosis: 'Tension headache; CBC ordered.', booking_source: 'Walk-in', created_at: fourDaysAgo },
-            { patient_id: p5.patient_id, physician_id: doc2.physician_id, booked_by: recepUser.user_id, appointment_date: threeDaysAgo, start_time: '15:00', status: 'Completed', reason: 'Follow-up liver check', diagnosis: 'Mild fatty liver markers.', booking_source: 'Call', created_at: threeDaysAgo },
-            { patient_id: p2.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: twoDaysAgo, start_time: '11:00', status: 'Completed', reason: 'Thyroid & glucose review', diagnosis: 'Glucose stable; continue lifestyle changes.', booking_source: 'Online', created_at: twoDaysAgo },
-            { patient_id: p1.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: yesterday, start_time: '09:30', status: 'Completed', reason: 'Hemoglobin follow-up', diagnosis: 'Responding well to iron supplements.', booking_source: 'Call', created_at: yesterday },
-            { patient_id: p5.patient_id, physician_id: doc2.physician_id, booked_by: recepUser.user_id, appointment_date: today, start_time: '14:30', status: 'Checked-In', reason: 'Follow-up consultation', diagnosis: null, booking_source: 'Walk-in', created_at: today },
-            { patient_id: p6.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: today, start_time: '09:00', status: 'Scheduled', reason: 'Recurring headache', diagnosis: null, booking_source: 'Call', created_at: today },
-            { patient_id: p1.patient_id, physician_id: doc1.physician_id, booked_by: recepUser.user_id, appointment_date: tomorrow, start_time: '09:00', status: 'Scheduled', reason: 'Review of reports', diagnosis: null, booking_source: 'Online', created_at: today },
-          ])
-          .returning();
+          .values(seedApptsData)
+          .returning({ id: appointments.appointment_id });
+        const apptIds = insertedAppts.map((r) => r.id);
+
+        const seedOrdersData = [
+          { order_ref: 'ORD-000001', appointment_id: apptIds[0], physician_id: doc1Id, test_type_id: ttCbcId, ordered_at: isoMonthDate(4, 14), status: 'Completed', clinical_note: 'Check hemoglobin' },
+          { order_ref: 'ORD-000002', appointment_id: apptIds[0], physician_id: doc1Id, test_type_id: ttGlucoseId, ordered_at: isoMonthDate(4, 14), status: 'Completed', clinical_note: 'Fasting glucose' },
+          { order_ref: 'ORD-000003', appointment_id: apptIds[1], physician_id: doc1Id, test_type_id: ttCbcId, ordered_at: isoMonthDate(3, 18), status: 'In Progress', clinical_note: 'Infection screen' },
+          { order_ref: 'ORD-000004', appointment_id: apptIds[2], physician_id: doc2Id, test_type_id: ttLipidId, ordered_at: isoMonthDate(2, 11), status: 'Completed', clinical_note: 'Annual lipid check' },
+          { order_ref: 'ORD-000005', appointment_id: apptIds[2], physician_id: doc2Id, test_type_id: ttGlucoseId, ordered_at: isoMonthDate(2, 11), status: 'In Progress', clinical_note: 'Fasting glucose' },
+          { order_ref: 'ORD-000006', appointment_id: apptIds[3], physician_id: doc3Id, test_type_id: ttUrineId, ordered_at: isoMonthDate(1, 16), status: 'Completed', clinical_note: 'Rule out UTI' },
+          { order_ref: 'ORD-000007', appointment_id: apptIds[4], physician_id: doc2Id, test_type_id: ttLipidId, ordered_at: fiveDaysAgo, status: 'Completed', clinical_note: 'Lipid follow-up' },
+          { order_ref: 'ORD-000008', appointment_id: apptIds[5], physician_id: doc1Id, test_type_id: ttCbcId, ordered_at: fourDaysAgo, status: 'Sample Collected', clinical_note: 'Baseline CBC' },
+          { order_ref: 'ORD-000009', appointment_id: apptIds[6], physician_id: doc2Id, test_type_id: ttLftId, ordered_at: threeDaysAgo, status: 'Completed', clinical_note: 'Hepatic panel' },
+          { order_ref: 'ORD-000010', appointment_id: apptIds[9], physician_id: doc2Id, test_type_id: ttLftId, ordered_at: today, status: 'Ordered', clinical_note: 'Repeat ALT check' },
+        ];
 
         const insertedOrders = await tx
           .insert(testOrders)
-          .values([
-            { order_ref: 'ORD-000001', appointment_id: insertedAppts[0].appointment_id, physician_id: doc1.physician_id, test_type_id: ttCbc.test_type_id, ordered_at: isoMonthDate(4, 14), status: 'Completed', clinical_note: 'Check hemoglobin' },
-            { order_ref: 'ORD-000002', appointment_id: insertedAppts[0].appointment_id, physician_id: doc1.physician_id, test_type_id: ttGlucose.test_type_id, ordered_at: isoMonthDate(4, 14), status: 'Completed', clinical_note: 'Fasting glucose' },
-            { order_ref: 'ORD-000003', appointment_id: insertedAppts[1].appointment_id, physician_id: doc1.physician_id, test_type_id: ttCbc.test_type_id, ordered_at: isoMonthDate(3, 18), status: 'In Progress', clinical_note: 'Infection screen' },
-            { order_ref: 'ORD-000004', appointment_id: insertedAppts[2].appointment_id, physician_id: doc2.physician_id, test_type_id: ttLipid.test_type_id, ordered_at: isoMonthDate(2, 11), status: 'Completed', clinical_note: 'Annual lipid check' },
-            { order_ref: 'ORD-000005', appointment_id: insertedAppts[2].appointment_id, physician_id: doc2.physician_id, test_type_id: ttGlucose.test_type_id, ordered_at: isoMonthDate(2, 11), status: 'In Progress', clinical_note: 'Fasting glucose' },
-            { order_ref: 'ORD-000006', appointment_id: insertedAppts[3].appointment_id, physician_id: doc3.physician_id, test_type_id: ttUrine.test_type_id, ordered_at: isoMonthDate(1, 16), status: 'Completed', clinical_note: 'Rule out UTI' },
-            { order_ref: 'ORD-000007', appointment_id: insertedAppts[4].appointment_id, physician_id: doc2.physician_id, test_type_id: ttLipid.test_type_id, ordered_at: fiveDaysAgo, status: 'Completed', clinical_note: 'Lipid follow-up' },
-            { order_ref: 'ORD-000008', appointment_id: insertedAppts[5].appointment_id, physician_id: doc1.physician_id, test_type_id: ttCbc.test_type_id, ordered_at: fourDaysAgo, status: 'Sample Collected', clinical_note: 'Baseline CBC' },
-            { order_ref: 'ORD-000009', appointment_id: insertedAppts[6].appointment_id, physician_id: doc2.physician_id, test_type_id: ttLft.test_type_id, ordered_at: threeDaysAgo, status: 'Completed', clinical_note: 'Hepatic panel' },
-            { order_ref: 'ORD-000010', appointment_id: insertedAppts[9].appointment_id, physician_id: doc2.physician_id, test_type_id: ttLft.test_type_id, ordered_at: today, status: 'Ordered', clinical_note: 'Repeat ALT check' },
-          ])
-          .returning();
+          .values(seedOrdersData)
+          .returning({ id: testOrders.order_id });
+        const orderIds = insertedOrders.map((r) => r.id);
 
         await tx.insert(samples).values([
-          { barcode: 'SMP-000001', order_id: insertedOrders[0].order_id, collected_by: tech1User.user_id, collected_at: `${isoMonthDate(4, 14)} 09:45`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000002', order_id: insertedOrders[1].order_id, collected_by: tech1User.user_id, collected_at: `${isoMonthDate(4, 14)} 09:45`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000003', order_id: insertedOrders[2].order_id, collected_by: tech1User.user_id, collected_at: `${isoMonthDate(3, 18)} 10:15`, status: 'In Progress', remarks: null },
-          { barcode: 'SMP-000004', order_id: insertedOrders[3].order_id, collected_by: tech2User.user_id, collected_at: `${isoMonthDate(2, 11)} 14:30`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000005', order_id: insertedOrders[4].order_id, collected_by: tech1User.user_id, collected_at: `${isoMonthDate(2, 11)} 14:35`, status: 'In Progress', remarks: null },
-          { barcode: 'SMP-000006', order_id: insertedOrders[5].order_id, collected_by: tech2User.user_id, collected_at: `${isoMonthDate(1, 16)} 10:30`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000007', order_id: insertedOrders[6].order_id, collected_by: tech2User.user_id, collected_at: `${fiveDaysAgo} 15:05`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000008', order_id: insertedOrders[7].order_id, collected_by: tech1User.user_id, collected_at: `${fourDaysAgo} 10:40`, status: 'Collected', remarks: null },
-          { barcode: 'SMP-000009', order_id: insertedOrders[8].order_id, collected_by: tech2User.user_id, collected_at: `${threeDaysAgo} 15:20`, status: 'Completed', remarks: null },
-          { barcode: 'SMP-000010', order_id: insertedOrders[9].order_id, collected_by: null, collected_at: null, status: 'Pending Collection', remarks: null },
+          { barcode: 'SMP-000001', order_id: orderIds[0], collected_by: tech1UserId, collected_at: `${isoMonthDate(4, 14)} 09:45`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000002', order_id: orderIds[1], collected_by: tech1UserId, collected_at: `${isoMonthDate(4, 14)} 09:45`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000003', order_id: orderIds[2], collected_by: tech1UserId, collected_at: `${isoMonthDate(3, 18)} 10:15`, status: 'In Progress', remarks: null },
+          { barcode: 'SMP-000004', order_id: orderIds[3], collected_by: tech2UserId, collected_at: `${isoMonthDate(2, 11)} 14:30`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000005', order_id: orderIds[4], collected_by: tech1UserId, collected_at: `${isoMonthDate(2, 11)} 14:35`, status: 'In Progress', remarks: null },
+          { barcode: 'SMP-000006', order_id: orderIds[5], collected_by: tech2UserId, collected_at: `${isoMonthDate(1, 16)} 10:30`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000007', order_id: orderIds[6], collected_by: tech2UserId, collected_at: `${fiveDaysAgo} 15:05`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000008', order_id: orderIds[7], collected_by: tech1UserId, collected_at: `${fourDaysAgo} 10:40`, status: 'Collected', remarks: null },
+          { barcode: 'SMP-000009', order_id: orderIds[8], collected_by: tech2UserId, collected_at: `${threeDaysAgo} 15:20`, status: 'Completed', remarks: null },
+          { barcode: 'SMP-000010', order_id: orderIds[9], collected_by: null, collected_at: null, status: 'Pending Collection', remarks: null },
         ]);
 
         await tx.insert(labResults).values([
-          { order_id: insertedOrders[0].order_id, result_value: '9.8', flag: 'Low', remarks: 'Mild anemia', entered_by: tech1User.user_id, entered_at: `${isoMonthDate(4, 14)} 15:20` },
-          { order_id: insertedOrders[1].order_id, result_value: '92', flag: 'Normal', remarks: null, entered_by: tech1User.user_id, entered_at: `${isoMonthDate(4, 14)} 14:05` },
-          { order_id: insertedOrders[3].order_id, result_value: '245', flag: 'High', remarks: 'Total cholesterol elevated', entered_by: tech2User.user_id, entered_at: `${isoMonthDate(2, 12)} 11:10` },
-          { order_id: insertedOrders[5].order_id, result_value: 'Pus cells 12-15/HPF', flag: 'Abnormal', remarks: 'Suggests infection', entered_by: tech2User.user_id, entered_at: `${isoMonthDate(1, 16)} 13:50` },
-          { order_id: insertedOrders[6].order_id, result_value: '215', flag: 'High', remarks: 'Borderline improvement', entered_by: tech2User.user_id, entered_at: `${fiveDaysAgo} 18:10` },
-          { order_id: insertedOrders[8].order_id, result_value: '64', flag: 'High', remarks: 'ALT mildly elevated', entered_by: tech2User.user_id, entered_at: `${threeDaysAgo} 18:45` },
+          { order_id: orderIds[0], result_value: '9.8', flag: 'Low', remarks: 'Mild anemia', entered_by: tech1UserId, entered_at: `${isoMonthDate(4, 14)} 15:20` },
+          { order_id: orderIds[1], result_value: '92', flag: 'Normal', remarks: null, entered_by: tech1UserId, entered_at: `${isoMonthDate(4, 14)} 14:05` },
+          { order_id: orderIds[3], result_value: '245', flag: 'High', remarks: 'Total cholesterol elevated', entered_by: tech2UserId, entered_at: `${isoMonthDate(2, 12)} 11:10` },
+          { order_id: orderIds[5], result_value: 'Pus cells 12-15/HPF', flag: 'Abnormal', remarks: 'Suggests infection', entered_by: tech2UserId, entered_at: `${isoMonthDate(1, 16)} 13:50` },
+          { order_id: orderIds[6], result_value: '215', flag: 'High', remarks: 'Borderline improvement', entered_by: tech2UserId, entered_at: `${fiveDaysAgo} 18:10` },
+          { order_id: orderIds[8], result_value: '64', flag: 'High', remarks: 'ALT mildly elevated', entered_by: tech2UserId, entered_at: `${threeDaysAgo} 18:45` },
         ]);
       });
     } catch (error) {
       seedPromise = null;
-      console.error('Database seed check failed:', error);
+      if (error instanceof HttpError) throw error;
+      console.error('Postgres initialization/seed failed:', error);
       throw new Error('Database initialization failed. Please try again later.', { cause: error });
     }
   })();
+
   return seedPromise;
 }
 
 export async function getUserByUid(uid: string): Promise<UserAccount | null> {
   try {
+    const db = requireConfiguredDb();
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] ? toSafeUser(rows[0]) : null;
   } catch (error) {
+    if (error instanceof HttpError) throw error;
     console.error('getUserByUid failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
 
-export async function syncFirebaseUser(params: {
-  uid: string;
-  email: string;
-  displayName?: string;
-  portalType?: 'staff' | 'patient';
-}): Promise<UserAccount> {
-  try {
-    await ensureSeedData();
-    const emailLower = params.email.trim().toLowerCase();
-    const fullName = params.displayName?.trim() || emailLower.split('@')[0] || 'MediTrace User';
-    const today = new Date().toISOString().slice(0, 10);
-
-    // 1. Existing user with this Firebase UID
-    const byUid = await db.select().from(users).where(eq(users.uid, params.uid)).limit(1);
-    if (byUid[0]) {
-      const updated = await db
-        .insert(users)
-        .values({
-          uid: params.uid,
-          email: emailLower,
-          username: byUid[0].username,
-          password_hash: byUid[0].password_hash,
-          full_name: byUid[0].full_name,
-          role: byUid[0].role,
-          is_active: byUid[0].is_active,
-          created_at: byUid[0].created_at,
-        })
-        .onConflictDoUpdate({
-          target: users.uid,
-          set: { email: emailLower },
-        })
-        .returning();
-
-      if (!updated[0].is_active) {
-        throw new HttpError(403, 'This account has been deactivated by a clinic administrator.');
-      }
-      if (updated[0].role === 'Patient') {
-        await ensurePatientProfileForUser(updated[0], emailLower);
-      }
-      return toSafeUser(updated[0]);
-    }
-
-    // 2. Match existing pre-provisioned staff or patient account by email
-    const byEmail = await db
-      .select()
-      .from(users)
-      .where(sql`lower(${users.email}) = ${emailLower}`)
-      .limit(1);
-
-    if (byEmail[0]) {
-      if (!byEmail[0].is_active) {
-        throw new HttpError(403, 'This account has been deactivated by a clinic administrator.');
-      }
-      const linked = await db
-        .update(users)
-        .set({ uid: params.uid, email: emailLower })
-        .where(eq(users.user_id, byEmail[0].user_id))
-        .returning();
-
-      if (linked[0].role === 'Patient') {
-        await ensurePatientProfileForUser(linked[0], emailLower);
-      }
-      return toSafeUser(linked[0]);
-    }
-
-    // 3. New user sign-in
-    const portal = params.portalType ?? 'patient';
-    if (portal === 'staff') {
-      const existingClaimedAdmin = await db
-        .select({ id: users.user_id })
-        .from(users)
-        .where(and(eq(users.role, 'Administrator'), sql`${users.uid} is not null`))
-        .limit(1);
-
-      const isOwner = emailLower === OWNER_ADMIN_EMAIL || existingClaimedAdmin.length === 0;
-      if (!isOwner) {
-        throw new HttpError(
-          403,
-          'Your Google account is not registered as clinic staff. Ask an Administrator to add your email in Staff Management, or sign in via the Patient Portal.'
-        );
-      }
-
-      const usernameCandidate = `admin_${params.uid.slice(0, 8)}`;
-      const upserted = await db
-        .insert(users)
-        .values({
-          uid: params.uid,
-          email: emailLower,
-          username: usernameCandidate,
-          password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
-          full_name: fullName,
-          role: 'Administrator',
-          is_active: true,
-          created_at: today,
-        })
-        .onConflictDoUpdate({
-          target: users.uid,
-          set: { email: emailLower, full_name: fullName },
-        })
-        .returning();
-      return toSafeUser(upserted[0]);
-    }
-
-    // Patient Portal auto-registration
-    const usernameCandidate = `pat_${params.uid.slice(0, 8)}`;
-    const upsertedPatientUser = await db
-      .insert(users)
-      .values({
-        uid: params.uid,
-        email: emailLower,
-        username: usernameCandidate,
-        password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
-        full_name: fullName,
-        role: 'Patient',
-        is_active: true,
-        created_at: today,
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email: emailLower },
-      })
-      .returning();
-
-    await ensurePatientProfileForUser(upsertedPatientUser[0], emailLower);
-    return toSafeUser(upsertedPatientUser[0]);
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    console.error('syncFirebaseUser failed:', error);
-    throw new Error('Authentication sync failed. Please try again later.', { cause: error });
-  }
-}
-
-async function ensurePatientProfileForUser(userRow: typeof users.$inferSelect, email: string): Promise<void> {
+async function ensurePatientProfileForUser(
+  userRow: typeof users.$inferSelect,
+  email: string
+): Promise<void> {
+  const db = requireConfiguredDb();
   const existing = await db
     .select()
     .from(patients)
@@ -401,8 +406,135 @@ async function ensurePatientProfileForUser(userRow: typeof users.$inferSelect, e
   });
 }
 
+export async function syncFirebaseUser(params: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  portalType?: 'staff' | 'patient';
+}): Promise<UserAccount> {
+  try {
+    const db = requireConfiguredDb();
+    await ensureSeedData();
+    const emailLower = params.email.trim().toLowerCase();
+    const fullName = params.displayName?.trim() || emailLower.split('@')[0] || 'MediTrace User';
+    const today = new Date().toISOString().slice(0, 10);
+
+    // 1. Existing user with this Firebase UID
+    const byUid = await db.select().from(users).where(eq(users.uid, params.uid)).limit(1);
+    if (byUid[0]) {
+      await db
+        .update(users)
+        .set({ email: emailLower })
+        .where(eq(users.uid, params.uid));
+
+      const [updated] = await db.select().from(users).where(eq(users.uid, params.uid)).limit(1);
+      if (!updated.is_active) {
+        throw new HttpError(403, 'This account has been deactivated by a clinic administrator.');
+      }
+      if (updated.role === 'Patient') {
+        await ensurePatientProfileForUser(updated, emailLower);
+      }
+      return toSafeUser(updated);
+    }
+
+    // 2. Match pre-provisioned account by email
+    const byEmail = await db
+      .select()
+      .from(users)
+      .where(sql`LOWER(${users.email}) = ${emailLower}`)
+      .limit(1);
+
+    if (byEmail[0]) {
+      if (!byEmail[0].is_active) {
+        throw new HttpError(403, 'This account has been deactivated by a clinic administrator.');
+      }
+      await db
+        .update(users)
+        .set({ uid: params.uid, email: emailLower })
+        .where(eq(users.user_id, byEmail[0].user_id));
+
+      const [linked] = await db
+        .select()
+        .from(users)
+        .where(eq(users.user_id, byEmail[0].user_id))
+        .limit(1);
+
+      if (linked.role === 'Patient') {
+        await ensurePatientProfileForUser(linked, emailLower);
+      }
+      return toSafeUser(linked);
+    }
+
+    // 3. New user registration
+    const portal = params.portalType ?? 'patient';
+    if (portal === 'staff') {
+      const existingClaimedAdmin = await db
+        .select({ id: users.user_id })
+        .from(users)
+        .where(and(eq(users.role, 'Administrator'), isNotNull(users.uid)))
+        .limit(1);
+
+      const isOwner = emailLower === OWNER_ADMIN_EMAIL || existingClaimedAdmin.length === 0;
+      if (!isOwner) {
+        throw new HttpError(
+          403,
+          'Your Google account is not registered as clinic staff. Ask an Administrator to add your email in Staff Management, or sign in via the Patient Portal.'
+        );
+      }
+
+      const usernameCandidate = `admin_${params.uid.slice(0, 8)}`;
+      const [adminRow] = await db
+        .insert(users)
+        .values({
+          uid: params.uid,
+          email: emailLower,
+          username: usernameCandidate,
+          password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
+          full_name: fullName,
+          role: 'Administrator',
+          is_active: true,
+          created_at: today,
+        })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: { email: emailLower, full_name: fullName },
+        })
+        .returning();
+
+      return toSafeUser(adminRow);
+    }
+
+    const usernameCandidate = `pat_${params.uid.slice(0, 8)}`;
+    const [patientUserRow] = await db
+      .insert(users)
+      .values({
+        uid: params.uid,
+        email: emailLower,
+        username: usernameCandidate,
+        password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
+        full_name: fullName,
+        role: 'Patient',
+        is_active: true,
+        created_at: today,
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: { email: emailLower },
+      })
+      .returning();
+
+    await ensurePatientProfileForUser(patientUserRow, emailLower);
+    return toSafeUser(patientUserRow);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('syncFirebaseUser failed:', error);
+    throw new Error('Authentication sync failed. Please try again later.', { cause: error });
+  }
+}
+
 export async function getDatabaseSnapshotForUser(user: UserAccount): Promise<MediTraceDatabase> {
   try {
+    const db = requireConfiguredDb();
     await ensureSeedData();
     const [allPhysicians, allAvailability, allTestTypes] = await Promise.all([
       db.select().from(physicians).orderBy(physicians.physician_id),
@@ -423,7 +555,7 @@ export async function getDatabaseSnapshotForUser(user: UserAccount): Promise<Med
           ? await db
               .select()
               .from(appointments)
-              .where(sql`${appointments.patient_id} IN (${sql.join(myPatientIds.map((id) => sql`${id}`), sql`, `)})`)
+              .where(inArray(appointments.patient_id, myPatientIds))
               .orderBy(desc(appointments.appointment_id))
           : [];
 
@@ -433,7 +565,7 @@ export async function getDatabaseSnapshotForUser(user: UserAccount): Promise<Med
           ? await db
               .select()
               .from(testOrders)
-              .where(sql`${testOrders.appointment_id} IN (${sql.join(myApptIds.map((id) => sql`${id}`), sql`, `)})`)
+              .where(inArray(testOrders.appointment_id, myApptIds))
               .orderBy(desc(testOrders.order_id))
           : [];
 
@@ -441,29 +573,29 @@ export async function getDatabaseSnapshotForUser(user: UserAccount): Promise<Med
       const [mySamples, myResults] =
         myOrderIds.length > 0
           ? await Promise.all([
-              db
-                .select()
-                .from(samples)
-                .where(sql`${samples.order_id} IN (${sql.join(myOrderIds.map((id) => sql`${id}`), sql`, `)})`),
-              db
-                .select()
-                .from(labResults)
-                .where(sql`${labResults.order_id} IN (${sql.join(myOrderIds.map((id) => sql`${id}`), sql`, `)})`),
+              db.select().from(samples).where(inArray(samples.order_id, myOrderIds)),
+              db.select().from(labResults).where(inArray(labResults.order_id, myOrderIds)),
             ])
           : [[], []];
 
       return {
         users: [user],
         patients: myPatients.map((p) => ({ ...p, gender: p.gender as Gender })),
-        physicians: allPhysicians,
+        physicians: allPhysicians.map((d) => ({ ...d, is_active: Boolean(d.is_active) })),
         availability: allAvailability,
         appointments: myAppointments.map((a) => ({
           ...a,
           status: a.status as AppointmentStatus,
           booking_source: a.booking_source as BookingSource,
         })),
-        testTypes: allTestTypes.map((t) => ({ ...t, sample_type: t.sample_type as MediTraceDatabase['testTypes'][number]['sample_type'] })),
-        orders: myOrders.map((o) => ({ ...o, status: o.status as MediTraceDatabase['orders'][number]['status'] })),
+        testTypes: allTestTypes.map((t) => ({
+          ...t,
+          sample_type: t.sample_type as MediTraceDatabase['testTypes'][number]['sample_type'],
+        })),
+        orders: myOrders.map((o) => ({
+          ...o,
+          status: o.status as MediTraceDatabase['orders'][number]['status'],
+        })),
         samples: mySamples.map((s) => ({ ...s, status: s.status as SampleStatus })),
         results: myResults.map((r) => ({ ...r, flag: r.flag as ResultFlag })),
         counters: {
@@ -491,15 +623,21 @@ export async function getDatabaseSnapshotForUser(user: UserAccount): Promise<Med
     return {
       users: allUsers.map(toSafeUser),
       patients: allPatients.map((p) => ({ ...p, gender: p.gender as Gender })),
-      physicians: allPhysicians,
+      physicians: allPhysicians.map((d) => ({ ...d, is_active: Boolean(d.is_active) })),
       availability: allAvailability,
       appointments: allAppointments.map((a) => ({
         ...a,
         status: a.status as AppointmentStatus,
         booking_source: a.booking_source as BookingSource,
       })),
-      testTypes: allTestTypes.map((t) => ({ ...t, sample_type: t.sample_type as MediTraceDatabase['testTypes'][number]['sample_type'] })),
-      orders: allOrders.map((o) => ({ ...o, status: o.status as MediTraceDatabase['orders'][number]['status'] })),
+      testTypes: allTestTypes.map((t) => ({
+        ...t,
+        sample_type: t.sample_type as MediTraceDatabase['testTypes'][number]['sample_type'],
+      })),
+      orders: allOrders.map((o) => ({
+        ...o,
+        status: o.status as MediTraceDatabase['orders'][number]['status'],
+      })),
       samples: allSamples.map((s) => ({ ...s, status: s.status as SampleStatus })),
       results: allResults.map((r) => ({ ...r, flag: r.flag as ResultFlag })),
       counters: {
@@ -532,6 +670,7 @@ export async function createPatientRecordDb(
   actor: UserAccount
 ) {
   try {
+    const db = requireConfiguredDb();
     const today = new Date().toISOString().slice(0, 10);
     const first = input.first_name.trim();
     const last = input.last_name.trim();
@@ -541,7 +680,6 @@ export async function createPatientRecordDb(
     }
 
     return await db.transaction(async (tx) => {
-      // If a signed-in Patient is updating their auto-created profile
       if (actor.role === 'Patient') {
         const existingPat = await tx
           .select()
@@ -550,7 +688,7 @@ export async function createPatientRecordDb(
           .limit(1);
 
         if (existingPat[0]) {
-          const [updated] = await tx
+          await tx
             .update(patients)
             .set({
               first_name: first,
@@ -561,8 +699,12 @@ export async function createPatientRecordDb(
               email: input.email?.trim() || existingPat[0].email,
               address: input.address?.trim() || null,
             })
+            .where(eq(patients.patient_id, existingPat[0].patient_id));
+          const [updated] = await tx
+            .select()
+            .from(patients)
             .where(eq(patients.patient_id, existingPat[0].patient_id))
-            .returning();
+            .limit(1);
           return { patient: updated };
         }
 
@@ -584,7 +726,7 @@ export async function createPatientRecordDb(
       }
 
       const tempUsername = `pat_${crypto.randomBytes(4).toString('hex')}`;
-      const [newUser] = await tx
+      const [userRes] = await tx
         .insert(users)
         .values({
           username: tempUsername,
@@ -595,12 +737,12 @@ export async function createPatientRecordDb(
           is_active: true,
           created_at: today,
         })
-        .returning();
+        .returning({ user_id: users.user_id });
 
       const [newPatient] = await tx
         .insert(patients)
         .values({
-          user_id: newUser.user_id,
+          user_id: userRes.user_id,
           first_name: first,
           last_name: last,
           date_of_birth: input.date_of_birth,
@@ -611,7 +753,6 @@ export async function createPatientRecordDb(
           registered_at: today,
         })
         .returning();
-
       return { patient: newPatient };
     });
   } catch (error) {
@@ -634,6 +775,7 @@ export async function bookAppointmentDb(
   actor: UserAccount
 ) {
   try {
+    const db = requireConfiguredDb();
     if (actor.role === 'Patient') {
       const owned = await db
         .select()
@@ -678,7 +820,6 @@ export async function bookAppointmentDb(
         created_at: today,
       })
       .returning();
-
     return created;
   } catch (error) {
     if (error instanceof HttpError) throw error;
@@ -700,6 +841,7 @@ export async function updateAppointmentDb(
   actor: UserAccount
 ) {
   try {
+    const db = requireConfiguredDb();
     const existingRows = await db
       .select()
       .from(appointments)
@@ -717,11 +859,15 @@ export async function updateAppointmentDb(
       if (!owned[0] || updates.status !== 'Cancelled') {
         throw new HttpError(403, 'Patients can only cancel their own appointments.');
       }
-      const [cancelled] = await db
+      await db
         .update(appointments)
         .set({ status: 'Cancelled' })
+        .where(eq(appointments.appointment_id, appointmentId));
+      const [cancelled] = await db
+        .select()
+        .from(appointments)
         .where(eq(appointments.appointment_id, appointmentId))
-        .returning();
+        .limit(1);
       return cancelled;
     }
 
@@ -737,11 +883,17 @@ export async function updateAppointmentDb(
       if (updates.diagnosis !== undefined) patch.diagnosis = updates.diagnosis?.trim() || null;
     }
 
+    if (Object.keys(patch).length > 0) {
+      await db
+        .update(appointments)
+        .set(patch)
+        .where(eq(appointments.appointment_id, appointmentId));
+    }
     const [updated] = await db
-      .update(appointments)
-      .set(patch)
+      .select()
+      .from(appointments)
       .where(eq(appointments.appointment_id, appointmentId))
-      .returning();
+      .limit(1);
     return updated;
   } catch (error) {
     if (error instanceof HttpError) throw error;
@@ -756,6 +908,7 @@ export async function createTestOrderDb(input: {
   clinical_note?: string;
 }) {
   try {
+    const db = requireConfiguredDb();
     return await db.transaction(async (tx) => {
       const apptRows = await tx
         .select()
@@ -781,7 +934,7 @@ export async function createTestOrderDb(input: {
 
       const today = new Date().toISOString().slice(0, 10);
       const tempRef = `ORD-TMP-${crypto.randomBytes(4).toString('hex')}`;
-      const [insertedOrder] = await tx
+      const [orderRes] = await tx
         .insert(testOrders)
         .values({
           order_ref: tempRef,
@@ -792,33 +945,33 @@ export async function createTestOrderDb(input: {
           status: 'Ordered',
           clinical_note: input.clinical_note?.trim() || null,
         })
-        .returning();
-
-      const finalOrderRef = padRef('ORD', insertedOrder.order_id);
+        .returning({ order_id: testOrders.order_id });
+      const orderId = orderRes.order_id;
+      const finalOrderRef = padRef('ORD', orderId);
       const [order] = await tx
         .update(testOrders)
         .set({ order_ref: finalOrderRef })
-        .where(eq(testOrders.order_id, insertedOrder.order_id))
+        .where(eq(testOrders.order_id, orderId))
         .returning();
 
       const tempBarcode = `SMP-TMP-${crypto.randomBytes(4).toString('hex')}`;
-      const [insertedSample] = await tx
+      const [sampleRes] = await tx
         .insert(samples)
         .values({
           barcode: tempBarcode,
-          order_id: order.order_id,
+          order_id: orderId,
           collected_by: null,
           collected_at: null,
           status: 'Pending Collection',
           remarks: null,
         })
-        .returning();
-
-      const finalBarcode = padRef('SMP', insertedSample.sample_id);
+        .returning({ sample_id: samples.sample_id });
+      const sampleId = sampleRes.sample_id;
+      const finalBarcode = padRef('SMP', sampleId);
       const [sample] = await tx
         .update(samples)
         .set({ barcode: finalBarcode })
-        .where(eq(samples.sample_id, insertedSample.sample_id))
+        .where(eq(samples.sample_id, sampleId))
         .returning();
 
       return { order, sample };
@@ -836,6 +989,7 @@ export async function updateSampleStatusDb(
   actorUserId: number
 ) {
   try {
+    const db = requireConfiguredDb();
     return await db.transaction(async (tx) => {
       const rows = await tx.select().from(samples).where(eq(samples.sample_id, sampleId)).limit(1);
       const sample = rows[0];
@@ -845,7 +999,10 @@ export async function updateSampleStatusDb(
       }
 
       const nowStamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-      const orderStatusMap: Record<SampleStatus, 'Ordered' | 'Sample Collected' | 'In Progress' | 'Completed'> = {
+      const orderStatusMap: Record<
+        SampleStatus,
+        'Ordered' | 'Sample Collected' | 'In Progress' | 'Completed'
+      > = {
         'Pending Collection': 'Ordered',
         Collected: 'Sample Collected',
         'In Progress': 'In Progress',
@@ -853,21 +1010,25 @@ export async function updateSampleStatusDb(
         Rejected: 'Ordered',
       };
 
-      const [updatedSample] = await tx
+      await tx
         .update(samples)
         .set({
           status,
           collected_by: sample.collected_by ?? actorUserId,
           collected_at: status === 'Collected' && !sample.collected_at ? nowStamp : sample.collected_at,
         })
-        .where(eq(samples.sample_id, sampleId))
-        .returning();
+        .where(eq(samples.sample_id, sampleId));
 
       await tx
         .update(testOrders)
         .set({ status: orderStatusMap[status] })
         .where(eq(testOrders.order_id, sample.order_id));
 
+      const [updatedSample] = await tx
+        .select()
+        .from(samples)
+        .where(eq(samples.sample_id, sampleId))
+        .limit(1);
       return updatedSample;
     });
   } catch (error) {
@@ -885,6 +1046,7 @@ export async function enterLabResultDb(input: {
   entered_by: number;
 }) {
   try {
+    const db = requireConfiguredDb();
     return await db.transaction(async (tx) => {
       const sampleRows = await tx
         .select()
@@ -947,13 +1109,14 @@ export async function createStaffAccountDb(input: {
   phone?: string;
 }) {
   try {
+    const db = requireConfiguredDb();
     const cleanUsername = input.username.trim();
     const cleanEmail = input.email?.trim().toLowerCase() || null;
 
     const existing = await db
       .select({ id: users.user_id })
       .from(users)
-      .where(sql`lower(${users.username}) = ${cleanUsername.toLowerCase()}`)
+      .where(sql`LOWER(${users.username}) = ${cleanUsername.toLowerCase()}`)
       .limit(1);
     if (existing.length > 0) {
       throw new HttpError(409, 'That username is already taken.');
@@ -963,7 +1126,7 @@ export async function createStaffAccountDb(input: {
       const existingEmail = await db
         .select({ id: users.user_id })
         .from(users)
-        .where(sql`lower(${users.email}) = ${cleanEmail}`)
+        .where(sql`LOWER(${users.email}) = ${cleanEmail}`)
         .limit(1);
       if (existingEmail.length > 0) {
         throw new HttpError(409, 'That email address is already linked to an account.');
@@ -984,23 +1147,25 @@ export async function createStaffAccountDb(input: {
           created_at: today,
         })
         .returning();
+      const newUserId = newUser.user_id;
 
       if (input.role === 'Physician') {
-        const [newDoc] = await tx
+        const [docRes] = await tx
           .insert(physicians)
           .values({
-            user_id: newUser.user_id,
+            user_id: newUserId,
             full_name: input.full_name.trim(),
             specialization: input.specialization?.trim() || 'General Medicine',
             phone: input.phone?.trim() || null,
             consultation_fee: 1500,
             is_active: true,
           })
-          .returning();
+          .returning({ physician_id: physicians.physician_id });
+        const newDocId = docRes.physician_id;
 
         await tx.insert(physicianAvailability).values([
-          { physician_id: newDoc.physician_id, day_of_week: 1, start_time: '09:00', end_time: '13:00' },
-          { physician_id: newDoc.physician_id, day_of_week: 3, start_time: '09:00', end_time: '13:00' },
+          { physician_id: newDocId, day_of_week: 1, start_time: '09:00', end_time: '13:00' },
+          { physician_id: newDocId, day_of_week: 3, start_time: '09:00', end_time: '13:00' },
         ]);
       }
 
@@ -1015,13 +1180,14 @@ export async function createStaffAccountDb(input: {
 
 export async function toggleUserActiveDb(userId: number) {
   try {
+    const db = requireConfiguredDb();
     const rows = await db.select().from(users).where(eq(users.user_id, userId)).limit(1);
     if (!rows[0]) throw new HttpError(404, 'User not found.');
-    const [updated] = await db
+    await db
       .update(users)
       .set({ is_active: !rows[0].is_active })
-      .where(eq(users.user_id, userId))
-      .returning();
+      .where(eq(users.user_id, userId));
+    const [updated] = await db.select().from(users).where(eq(users.user_id, userId)).limit(1);
     return toSafeUser(updated);
   } catch (error) {
     if (error instanceof HttpError) throw error;
@@ -1032,18 +1198,23 @@ export async function toggleUserActiveDb(userId: number) {
 
 export async function togglePhysicianActiveDb(physicianId: number) {
   try {
+    const db = requireConfiguredDb();
     const rows = await db
       .select()
       .from(physicians)
       .where(eq(physicians.physician_id, physicianId))
       .limit(1);
     if (!rows[0]) throw new HttpError(404, 'Physician not found.');
-    const [updated] = await db
+    await db
       .update(physicians)
       .set({ is_active: !rows[0].is_active })
+      .where(eq(physicians.physician_id, physicianId));
+    const [updated] = await db
+      .select()
+      .from(physicians)
       .where(eq(physicians.physician_id, physicianId))
-      .returning();
-    return updated;
+      .limit(1);
+    return { ...updated, is_active: Boolean(updated.is_active) };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     console.error('togglePhysicianActiveDb failed:', error);

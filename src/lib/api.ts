@@ -43,11 +43,18 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   return data as T;
 }
 
+let inFlightSync: Promise<{ user: UserAccount; db: MediTraceDatabase }> | null = null;
+
 export async function syncSessionApi(portalType: 'staff' | 'patient') {
-  return apiRequest<{ user: UserAccount; db: MediTraceDatabase }>('/api/auth/session', {
-    method: 'POST',
-    body: JSON.stringify({ portalType }),
-  });
+  if (!inFlightSync) {
+    inFlightSync = apiRequest<{ user: UserAccount; db: MediTraceDatabase }>('/api/auth/session', {
+      method: 'POST',
+      body: JSON.stringify({ portalType }),
+    }).finally(() => {
+      inFlightSync = null;
+    });
+  }
+  return inFlightSync;
 }
 
 export async function fetchBootstrapApi() {

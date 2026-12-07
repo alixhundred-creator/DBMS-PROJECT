@@ -1,37 +1,37 @@
 import { relations } from 'drizzle-orm';
-import { boolean, integer, pgTable, serial, text } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgTable, serial, text, varchar } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   user_id: serial('user_id').primaryKey(),
-  uid: text('uid').unique(),
-  email: text('email'),
-  username: text('username').notNull().unique(),
-  password_hash: text('password_hash').notNull(),
-  full_name: text('full_name').notNull(),
-  role: text('role').notNull(),
+  uid: varchar('uid', { length: 191 }).unique(),
+  email: varchar('email', { length: 191 }),
+  username: varchar('username', { length: 100 }).notNull().unique(),
+  password_hash: varchar('password_hash', { length: 255 }).notNull(),
+  full_name: varchar('full_name', { length: 150 }).notNull(),
+  role: varchar('role', { length: 50 }).notNull(),
   is_active: boolean('is_active').notNull().default(true),
-  created_at: text('created_at').notNull(),
+  created_at: varchar('created_at', { length: 32 }).notNull(),
 });
 
 export const patients = pgTable('patients', {
   patient_id: serial('patient_id').primaryKey(),
   user_id: integer('user_id').references(() => users.user_id),
-  first_name: text('first_name').notNull(),
-  last_name: text('last_name').notNull(),
-  date_of_birth: text('date_of_birth').notNull(),
-  gender: text('gender').notNull(),
-  phone: text('phone').notNull(),
-  email: text('email'),
+  first_name: varchar('first_name', { length: 100 }).notNull(),
+  last_name: varchar('last_name', { length: 100 }).notNull(),
+  date_of_birth: varchar('date_of_birth', { length: 32 }).notNull(),
+  gender: varchar('gender', { length: 20 }).notNull(),
+  phone: varchar('phone', { length: 40 }).notNull(),
+  email: varchar('email', { length: 191 }),
   address: text('address'),
-  registered_at: text('registered_at').notNull(),
+  registered_at: varchar('registered_at', { length: 32 }).notNull(),
 });
 
 export const physicians = pgTable('physicians', {
   physician_id: serial('physician_id').primaryKey(),
   user_id: integer('user_id').references(() => users.user_id),
-  full_name: text('full_name').notNull(),
-  specialization: text('specialization').notNull(),
-  phone: text('phone'),
+  full_name: varchar('full_name', { length: 150 }).notNull(),
+  specialization: varchar('specialization', { length: 120 }).notNull(),
+  phone: varchar('phone', { length: 40 }),
   consultation_fee: integer('consultation_fee').notNull().default(1500),
   is_active: boolean('is_active').notNull().default(true),
 });
@@ -42,8 +42,8 @@ export const physicianAvailability = pgTable('physician_availability', {
     .references(() => physicians.physician_id)
     .notNull(),
   day_of_week: integer('day_of_week').notNull(),
-  start_time: text('start_time').notNull(),
-  end_time: text('end_time').notNull(),
+  start_time: varchar('start_time', { length: 16 }).notNull(),
+  end_time: varchar('end_time', { length: 16 }).notNull(),
 });
 
 export const appointments = pgTable('appointments', {
@@ -55,28 +55,28 @@ export const appointments = pgTable('appointments', {
     .references(() => physicians.physician_id)
     .notNull(),
   booked_by: integer('booked_by').references(() => users.user_id),
-  appointment_date: text('appointment_date').notNull(),
-  start_time: text('start_time').notNull(),
-  status: text('status').notNull().default('Scheduled'),
+  appointment_date: varchar('appointment_date', { length: 32 }).notNull(),
+  start_time: varchar('start_time', { length: 16 }).notNull(),
+  status: varchar('status', { length: 32 }).notNull().default('Scheduled'),
   reason: text('reason'),
   diagnosis: text('diagnosis'),
-  booking_source: text('booking_source').notNull().default('Call'),
-  created_at: text('created_at').notNull(),
+  booking_source: varchar('booking_source', { length: 32 }).notNull().default('Call'),
+  created_at: varchar('created_at', { length: 32 }).notNull(),
 });
 
 export const testTypes = pgTable('test_types', {
   test_type_id: serial('test_type_id').primaryKey(),
-  test_name: text('test_name').notNull().unique(),
-  sample_type: text('sample_type').notNull(),
-  unit: text('unit'),
-  reference_range: text('reference_range'),
+  test_name: varchar('test_name', { length: 150 }).notNull().unique(),
+  sample_type: varchar('sample_type', { length: 40 }).notNull(),
+  unit: varchar('unit', { length: 40 }),
+  reference_range: varchar('reference_range', { length: 120 }),
   price: integer('price').notNull().default(0),
   turnaround_hrs: integer('turnaround_hrs').notNull().default(24),
 });
 
 export const testOrders = pgTable('test_orders', {
   order_id: serial('order_id').primaryKey(),
-  order_ref: text('order_ref').notNull().unique(),
+  order_ref: varchar('order_ref', { length: 40 }).notNull().unique(),
   appointment_id: integer('appointment_id')
     .references(() => appointments.appointment_id)
     .notNull(),
@@ -86,21 +86,21 @@ export const testOrders = pgTable('test_orders', {
   test_type_id: integer('test_type_id')
     .references(() => testTypes.test_type_id)
     .notNull(),
-  ordered_at: text('ordered_at').notNull(),
-  status: text('status').notNull().default('Ordered'),
+  ordered_at: varchar('ordered_at', { length: 32 }).notNull(),
+  status: varchar('status', { length: 40 }).notNull().default('Ordered'),
   clinical_note: text('clinical_note'),
 });
 
 export const samples = pgTable('samples', {
   sample_id: serial('sample_id').primaryKey(),
-  barcode: text('barcode').notNull().unique(),
+  barcode: varchar('barcode', { length: 40 }).notNull().unique(),
   order_id: integer('order_id')
     .references(() => testOrders.order_id)
     .notNull()
     .unique(),
   collected_by: integer('collected_by').references(() => users.user_id),
-  collected_at: text('collected_at'),
-  status: text('status').notNull().default('Pending Collection'),
+  collected_at: varchar('collected_at', { length: 32 }),
+  status: varchar('status', { length: 40 }).notNull().default('Pending Collection'),
   remarks: text('remarks'),
 });
 
@@ -110,11 +110,11 @@ export const labResults = pgTable('lab_results', {
     .references(() => testOrders.order_id)
     .notNull()
     .unique(),
-  result_value: text('result_value').notNull(),
-  flag: text('flag').notNull().default('Normal'),
+  result_value: varchar('result_value', { length: 150 }).notNull(),
+  flag: varchar('flag', { length: 32 }).notNull().default('Normal'),
   remarks: text('remarks'),
   entered_by: integer('entered_by').references(() => users.user_id),
-  entered_at: text('entered_at').notNull(),
+  entered_at: varchar('entered_at', { length: 32 }).notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

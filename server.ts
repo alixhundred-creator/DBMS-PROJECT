@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import { requireAuth } from './src/middleware/auth.ts';
 import type { AuthRequest } from './src/middleware/auth.ts';
 import {
@@ -23,6 +22,7 @@ import {
 } from './src/db/queries.ts';
 import type { UserAccount, UserRole } from './src/types/meditrace.ts';
 
+dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -311,6 +311,7 @@ async function startServer() {
   );
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

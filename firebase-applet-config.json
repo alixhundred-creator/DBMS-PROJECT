@@ -3,6 +3,7 @@
   "appId": "1:688948306035:web:eb0cb022ca330eb2e60a06",
   "apiKey": "AIzaSyAd2HwMP5p0v8X4QSfMF8XdpAh-7KPNTRI",
   "authDomain": "forward-iridium-1f900.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-meditrace-dc178216-47c2-477f-b940-370dbe85c460",
   "storageBucket": "forward-iridium-1f900.firebasestorage.app",
   "messagingSenderId": "688948306035",
   "measurementId": "",
