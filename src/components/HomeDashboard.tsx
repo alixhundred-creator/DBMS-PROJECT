@@ -390,7 +390,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
 
           {/* Segmented Timeframe Pill */}
-          <div className="flex items-center gap-1 p-1 bg-white border border-[#DCE4EE] rounded-full">
+          <div className="flex items-center gap-1 p-1 bg-white border border-[#000000] rounded-full">
             {(['Today', 'Week', 'Month'] as const).map((t) => (
               <button
                 key={t}
