@@ -7,7 +7,7 @@
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 
     /* Reference Design System Tokens */
-    --bg-canvas: #edf2f7;
+    --bg-canvas: #000000;
     --bg-surface: #ffffff;
     --bg-surface-muted: #f5f8fc;
     --ink-primary: #14181f;
