@@ -10,8 +10,10 @@ export type SampleType = 'Blood' | 'Urine' | 'Stool' | 'Swab' | 'Other';
 
 export interface UserAccount {
   user_id: number;
+  uid?: string | null;
+  email?: string | null;
   username: string;
-  password: string;
+  password?: string;
   full_name: string;
   role: UserRole;
   is_active: boolean;
@@ -37,6 +39,7 @@ export interface Physician {
   full_name: string;
   specialization: string;
   phone: string | null;
+  consultation_fee?: number;
   is_active: boolean;
 }
 

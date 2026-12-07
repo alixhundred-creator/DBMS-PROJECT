@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, LineChart, Stethoscope, TrendingUp } from 'lucide-react';
+import { ArrowRight, CalendarDays, Eye, LineChart, Stethoscope, TrendingUp, X } from 'lucide-react';
 import { AppointmentStatus, DashboardSection, MediTraceDatabase, StaffRole } from '../types/meditrace';
+import { REGISTRATION_FEE, getPhysicianFee } from '../data/meditraceStore';
+import { updateAppointmentApi } from '../lib/api';
 
 interface HomeDashboardProps {
   db: MediTraceDatabase;
@@ -52,7 +54,7 @@ function timeToPercent(timeStr: string): number {
   const mins = (hh || 9) * 60 + (mm || 0);
   const start = 9 * 60;
   const end = 18 * 60;
-  return Math.max(0, Math.min(86, ((mins - start) / (end - start)) * 100));
+  return Math.max(0, Math.min(78, ((mins - start) / (end - start)) * 100));
 }
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
@@ -64,8 +66,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 }) => {
   const [timeframe, setTimeframe] = useState<'Today' | 'Week' | 'Month'>('Today');
   const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'Walk-in' | 'Call'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Scheduled' | 'Checked-In' | 'Completed'>('ALL');
   const [apptMode, setApptMode] = useState<'daily' | 'monthly'>('daily');
   const [selectedStemIdx, setSelectedStemIdx] = useState<number>(5);
+  const [detailModal, setDetailModal] = useState<'tests' | 'doctors' | null>(null);
 
   const today = new Date().toISOString().slice(0, 10);
   const greetingName = userName.replace('Clinic ', '').split(' ')[0] || userName;
@@ -82,25 +86,50 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const resultsReported = db.results.length;
 
   // Today's Schedule + Next Up Patient
-  const scheduleAppointments = useMemo(() => {
+  const scheduleBaseAppointments = useMemo(() => {
     const base = db.appointments.filter((a) => {
-      if (timeframe === 'Today') return a.appointment_date === today || a.status === 'Checked-In' || a.status === 'Scheduled';
-      return a.status !== 'Cancelled';
+      if (a.status === 'Cancelled' || a.status === 'No-Show') return false;
+      if (timeframe === 'Today') {
+        return a.appointment_date === today || a.status === 'Checked-In' || a.status === 'Scheduled';
+      }
+      if (timeframe === 'Week') {
+        const diffDays = Math.abs(
+          (new Date(`${a.appointment_date}T00:00:00`).getTime() -
+            new Date(`${today}T00:00:00`).getTime()) /
+            86400000
+        );
+        return diffDays <= 7;
+      }
+      return monthKey(a.appointment_date) === monthKey(today);
     });
-    const filtered =
-      scheduleFilter === 'ALL'
-        ? base
-        : base.filter((a) => a.booking_source === scheduleFilter);
-    return filtered.slice(0, 9);
+    return scheduleFilter === 'ALL'
+      ? base
+      : base.filter((a) => a.booking_source === scheduleFilter);
   }, [db.appointments, timeframe, today, scheduleFilter]);
 
+  const statusCounts = useMemo(
+    () => ({
+      all: scheduleBaseAppointments.length,
+      scheduled: scheduleBaseAppointments.filter((a) => a.status === 'Scheduled').length,
+      inClinic: scheduleBaseAppointments.filter((a) => a.status === 'Checked-In').length,
+      completed: scheduleBaseAppointments.filter((a) => a.status === 'Completed').length,
+    }),
+    [scheduleBaseAppointments]
+  );
+
+  const scheduleAppointments = useMemo(() => {
+    if (statusFilter === 'ALL') return scheduleBaseAppointments;
+    return scheduleBaseAppointments.filter((a) => a.status === statusFilter);
+  }, [scheduleBaseAppointments, statusFilter]);
+
   const nextUpAppt = useMemo(() => {
+    const pool = statusFilter === 'ALL' ? db.appointments : scheduleAppointments;
     return (
-      db.appointments.find((a) => a.status === 'Checked-In') ||
-      db.appointments.find((a) => a.status === 'Scheduled') ||
-      db.appointments[0]
+      pool.find((a) => a.status === 'Checked-In') ||
+      pool.find((a) => a.status === 'Scheduled') ||
+      pool[0]
     );
-  }, [db.appointments]);
+  }, [db.appointments, scheduleAppointments, statusFilter]);
 
   const nextUpPatient = nextUpAppt
     ? db.patients.find((p) => p.patient_id === nextUpAppt.patient_id)
@@ -109,16 +138,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     ? db.physicians.find((d) => d.physician_id === nextUpAppt.physician_id)
     : undefined;
 
-  const handleQuickSeatOrComplete = () => {
+  const handleQuickSeatOrComplete = async () => {
     if (!nextUpAppt) return;
     const nextStatus: AppointmentStatus =
       nextUpAppt.status === 'Scheduled' ? 'Checked-In' : 'Completed';
-    onUpdateDb({
-      ...db,
-      appointments: db.appointments.map((a) =>
-        a.appointment_id === nextUpAppt.appointment_id ? { ...a, status: nextStatus } : a
-      ),
-    });
+    try {
+      const res = await updateAppointmentApi(nextUpAppt.appointment_id, {
+        status: nextStatus,
+      });
+      onUpdateDb(res.db);
+    } catch {
+      // ignore transient error
+    }
   };
 
   // 1. Daily / Monthly Appointments (Lollipop Stem Chart)
@@ -147,24 +178,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const safeStemIdx = Math.min(selectedStemIdx, activeStemSeries.length - 1);
   const totalSeriesAppts = activeStemSeries.reduce((sum, s) => sum + s.value, 0);
 
-  // 2. Most Requested Lab Tests (Barcode Tick Utilization Chart)
-  const labTestsStats = useMemo(() => {
-    const totalOrders = Math.max(1, db.orders.length);
+  // 2. Most Requested Lab Tests (Full Catalog + Top 4 for Card)
+  const allLabTestsStats = useMemo(() => {
+    const activeOrders = db.orders.filter((o) => o.status !== 'Cancelled');
+    const totalOrders = Math.max(1, activeOrders.length);
     return db.testTypes
       .map((t) => {
-        const count = db.orders.filter((o) => o.test_type_id === t.test_type_id).length;
+        const matching = activeOrders.filter((o) => o.test_type_id === t.test_type_id);
+        const count = matching.length;
+        const completedCount = matching.filter((o) => o.status === 'Completed').length;
         const sharePct = Math.round((count / totalOrders) * 100);
         return {
           id: t.test_type_id,
-          shortName: t.test_name.split('(')[0].trim().split(' ').slice(0, 2).join(' '),
           fullName: t.test_name,
+          sampleType: t.sample_type,
+          unit: t.unit ?? '—',
+          referenceRange: t.reference_range ?? '—',
+          turnaroundHrs: t.turnaround_hrs,
+          price: t.price,
           count,
+          completedCount,
+          pendingCount: count - completedCount,
+          revenue: count * t.price,
           sharePct,
         };
       })
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 4);
+      .sort((a, b) => b.count - a.count || b.revenue - a.revenue);
   }, [db.testTypes, db.orders]);
+
+  const labTestsStats = useMemo(() => allLabTestsStats.slice(0, 4), [allLabTestsStats]);
 
   const labCompletionRate = useMemo(() => {
     if (db.orders.length === 0) return 0;
@@ -175,23 +217,37 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   // 3. Doctor Performance & Clinical KPIs Radar Chart
   const doctorMetrics = useMemo(() => {
     return db.physicians.map((doc) => {
-      const visits = db.appointments.filter(
-        (a) => a.physician_id === doc.physician_id && a.status !== 'Cancelled'
-      ).length;
-      const completed = db.appointments.filter(
-        (a) => a.physician_id === doc.physician_id && a.status === 'Completed'
-      ).length;
+      const fee = getPhysicianFee(doc);
+      const docAppts = db.appointments.filter(
+        (a) => a.physician_id === doc.physician_id && a.status !== 'Cancelled' && a.status !== 'No-Show'
+      );
+      const visits = docAppts.length;
+      const completed = docAppts.filter((a) => a.status === 'Completed').length;
+      const scheduled = docAppts.filter((a) => a.status === 'Scheduled').length;
+      const checkedIn = docAppts.filter((a) => a.status === 'Checked-In').length;
       const tests = db.orders.filter((o) => o.physician_id === doc.physician_id).length;
+      const completionRate = visits > 0 ? Math.round((completed / visits) * 100) : 0;
+      const consultationRevenue = visits * fee;
+      const scheduleDays = db.availability
+        .filter((av) => av.physician_id === doc.physician_id)
+        .map((av) => `${WEEKDAYS[av.day_of_week]?.slice(0, 3)} ${av.start_time}-${av.end_time}`);
       return {
         id: doc.physician_id,
         name: doc.full_name,
         specialization: doc.specialization,
+        phone: doc.phone ?? '—',
+        fee,
         visits,
         completed,
+        scheduled,
+        checkedIn,
         tests,
+        completionRate,
+        consultationRevenue,
+        scheduleDays,
       };
     });
-  }, [db.physicians, db.appointments, db.orders]);
+  }, [db.physicians, db.appointments, db.orders, db.availability]);
 
   const radarAxes = useMemo(() => {
     const totalAppts = Math.max(1, db.appointments.length);
@@ -253,17 +309,40 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const revenueTrends = useMemo(() => {
     const priceMap = new Map(db.testTypes.map((t) => [t.test_type_id, t.price]));
-    return getLastNMonths(6).map((ym) => ({
-      ym,
-      label: formatMonthLabel(ym),
-      total: db.orders
-        .filter((o) => monthKey(o.ordered_at) === ym && o.status !== 'Cancelled')
-        .reduce((sum, o) => sum + (priceMap.get(o.test_type_id) ?? 0), 0),
-    }));
-  }, [db.orders, db.testTypes]);
+    const physicianMap = new Map(db.physicians.map((p) => [p.physician_id, p]));
+    return getLastNMonths(6).map((ym) => {
+      const doctorFees = db.appointments
+        .filter(
+          (a) =>
+            monthKey(a.appointment_date) === ym &&
+            a.status !== 'Cancelled' &&
+            a.status !== 'No-Show'
+        )
+        .reduce((sum, a) => sum + getPhysicianFee(physicianMap.get(a.physician_id)), 0);
 
-  const totalRevenue = revenueTrends.reduce((s, r) => s + r.total, 0);
-  const maxRevenue = Math.max(500, ...revenueTrends.map((r) => r.total));
+      const labRevenue = db.orders
+        .filter((o) => monthKey(o.ordered_at) === ym && o.status !== 'Cancelled')
+        .reduce((sum, o) => sum + (priceMap.get(o.test_type_id) ?? 0), 0);
+
+      const registrationFees =
+        db.patients.filter((p) => monthKey(p.registered_at) === ym).length * REGISTRATION_FEE;
+
+      return {
+        ym,
+        label: formatMonthLabel(ym),
+        doctorFees,
+        labRevenue,
+        registrationFees,
+        total: doctorFees + labRevenue + registrationFees,
+      };
+    });
+  }, [db.appointments, db.physicians, db.orders, db.testTypes, db.patients]);
+
+  const totalDoctorFees = revenueTrends.reduce((s, r) => s + r.doctorFees, 0);
+  const totalLabRevenue = revenueTrends.reduce((s, r) => s + r.labRevenue, 0);
+  const totalRegistrationFees = revenueTrends.reduce((s, r) => s + r.registrationFees, 0);
+  const totalRevenue = totalDoctorFees + totalLabRevenue + totalRegistrationFees;
+  const maxRevenue = Math.max(1000, ...revenueTrends.map((r) => r.total));
   const maxGrowth = Math.max(1, ...patientGrowth.map((p) => p.cumulative));
 
   // Growth SVG curve
@@ -394,19 +473,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#64748B]">
-            <span className="px-2.5 py-1 rounded-full bg-[#14181F] text-white font-medium">
-              All {scheduleAppointments.length}
-            </span>
-            <span className="hidden sm:inline px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0]">
-              Scheduled {db.appointments.filter((a) => a.status === 'Scheduled').length}
-            </span>
-            <span className="hidden sm:inline px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0]">
-              In clinic {db.appointments.filter((a) => a.status === 'Checked-In').length}
-            </span>
-            <span className="hidden sm:inline px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0]">
-              Completed {db.appointments.filter((a) => a.status === 'Completed').length}
-            </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {(
+              [
+                { key: 'ALL', label: 'All', count: statusCounts.all },
+                { key: 'Scheduled', label: 'Scheduled', count: statusCounts.scheduled },
+                { key: 'Checked-In', label: 'In clinic', count: statusCounts.inClinic },
+                { key: 'Completed', label: 'Completed', count: statusCounts.completed },
+              ] as const
+            ).map((pill) => {
+              const active = statusFilter === pill.key;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.key)}
+                  aria-pressed={active}
+                  className={`px-3 py-1.5 rounded-full font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#14181F] text-white font-semibold shadow-xs'
+                      : 'bg-[#F8FAFC] text-[#526071] border border-[#E2E8F0] hover:border-[#14181F] hover:text-[#14181F]'
+                  }`}
+                >
+                  {pill.label}{' '}
+                  <span className={`font-mono-tabular ${active ? 'text-white/85' : 'text-[#8492A6]'}`}>
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -471,11 +566,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             )}
           </div>
 
-          {/* Right Physician Hourly Schedule Timeline */}
+          {/* Right Physician Hourly Schedule Timeline (Collision-Free Multi-Lane Layout) */}
           <div className="lg:col-span-8 overflow-x-auto">
-            <div className="min-w-[600px] relative">
+            <div className="min-w-[780px] relative">
               {/* Time header */}
-              <div className="grid grid-cols-10 pl-32 pb-2 border-b border-[#E5ECF4] text-[11px] font-mono-tabular text-[#8492A6]">
+              <div className="grid grid-cols-10 pl-36 pb-2 border-b border-[#E5ECF4] text-[11px] font-mono-tabular text-[#8492A6]">
                 {HOURS.map((h) => (
                   <div key={h} className="text-left">
                     {h}
@@ -486,7 +581,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               {/* Live coral vertical marker at ~11:30 */}
               <div
                 className="absolute top-6 bottom-0 w-px bg-[#D96B43]/70 z-10 pointer-events-none"
-                style={{ left: 'calc(8rem + 28%)' }}
+                style={{ left: 'calc(9rem + 28%)' }}
               >
                 <span className="absolute -top-5 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#D96B43] text-white text-[10px] font-mono-tabular font-semibold">
                   Live
@@ -498,10 +593,29 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 {db.physicians.map((doc) => {
                   const docAppts = scheduleAppointments
                     .filter((a) => a.physician_id === doc.physician_id)
-                    .slice(0, 3);
+                    .sort((a, b) => a.start_time.localeCompare(b.start_time));
+
+                  // Assign collision-free horizontal lanes
+                  const CARD_WIDTH_PCT = 22;
+                  const GAP_PCT = 1.5;
+                  const laneEnds: number[] = [];
+                  const placedAppts = docAppts.map((appt) => {
+                    const leftPct = Math.min(100 - CARD_WIDTH_PCT, Math.max(0, timeToPercent(appt.start_time)));
+                    let lane = laneEnds.findIndex((endPct) => endPct <= leftPct - GAP_PCT);
+                    if (lane === -1) {
+                      lane = laneEnds.length;
+                      laneEnds.push(leftPct + CARD_WIDTH_PCT);
+                    } else {
+                      laneEnds[lane] = leftPct + CARD_WIDTH_PCT;
+                    }
+                    return { appt, leftPct, lane };
+                  });
+                  const laneCount = Math.max(1, laneEnds.length);
+                  const rowHeightPx = laneCount * 58;
+
                   return (
-                    <div key={doc.physician_id} className="flex items-center py-4 min-h-[68px]">
-                      <div className="w-32 pr-3 shrink-0">
+                    <div key={doc.physician_id} className="flex items-start py-3.5">
+                      <div className="w-36 pr-3 pt-2 shrink-0">
                         <p className="text-xs font-bold text-[#14181F] truncate">
                           {doc.full_name}
                         </p>
@@ -509,28 +623,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           {doc.specialization}
                         </p>
                       </div>
-                      <div className="flex-1 relative h-12">
-                        {docAppts.length === 0 ? (
+                      <div className="flex-1 relative" style={{ height: `${rowHeightPx}px` }}>
+                        {placedAppts.length === 0 ? (
                           <div className="h-full flex items-center">
                             <span className="text-[11px] text-[#94A3B8] border border-dashed border-[#DCE4EE] rounded-xl px-3 py-1.5">
-                              + Open slots available
+                              No matching slots for current filter
                             </span>
                           </div>
                         ) : (
-                          docAppts.map((appt, idx) => {
+                          placedAppts.map(({ appt, leftPct, lane }) => {
                             const pat = db.patients.find((p) => p.patient_id === appt.patient_id);
-                            const leftPct = Math.min(72, Math.max(idx * 26, timeToPercent(appt.start_time)));
                             const isDark = appt.status === 'Checked-In';
                             const isPeriwinkle = appt.status === 'Scheduled';
                             return (
                               <div
                                 key={appt.appointment_id}
-                                style={{ left: `${leftPct}%` }}
-                                className={`absolute top-0 bottom-0 w-44 rounded-xl px-3 py-1.5 flex flex-col justify-center border transition-transform hover:z-20 ${
+                                title={`${pat ? `${pat.first_name} ${pat.last_name}` : 'Patient'} · ${appt.appointment_date} ${appt.start_time} · ${appt.status}`}
+                                style={{
+                                  left: `${leftPct}%`,
+                                  width: `${CARD_WIDTH_PCT}%`,
+                                  top: `${lane * 58 + 4}px`,
+                                  height: '50px',
+                                }}
+                                className={`absolute rounded-xl px-3 py-1.5 flex flex-col justify-center border transition-shadow hover:shadow-md hover:z-20 ${
                                   isDark
                                     ? 'bg-[#14181F] text-white border-[#14181F]'
                                     : isPeriwinkle
-                                    ? 'bg-[#8FA6F6]/30 text-[#14181F] border-[#8FA6F6]/60'
+                                    ? 'bg-[#8FA6F6]/25 text-[#14181F] border-[#8FA6F6]/60'
                                     : 'bg-white text-[#14181F] border-[#DCE4EE]'
                                 }`}
                               >
@@ -538,11 +657,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                   {pat ? `${pat.first_name} ${pat.last_name}` : 'Patient'}
                                 </p>
                                 <p
-                                  className={`text-[10px] truncate ${
+                                  className={`text-[10px] truncate font-mono-tabular ${
                                     isDark ? 'text-white/75' : 'text-[#64748B]'
                                   }`}
                                 >
-                                  {appt.start_time} · {appt.reason || appt.status}
+                                  {appt.start_time} · {appt.status === 'Checked-In' ? 'In clinic' : appt.status}
                                 </p>
                               </div>
                             );
@@ -650,80 +769,99 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
         </div>
 
-        {/* 2. Most Requested Lab Tests Barcode Utilization Chart (mirrors Chair Utilization card) */}
+        {/* 2. Most Requested Lab Tests (Readable 2x2 Cards + Barcode Utilization + Detail View) */}
         <div className="lg:col-span-5 surface-card p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <LineChart className="w-4 h-4 text-[#526071]" />
-              <div>
-                <h2 className="text-sm font-bold text-[#14181F]">
-                  Most Requested Lab Tests
-                </h2>
-                <p className="text-[11px] text-[#64748B]">
-                  Order share across catalog · {db.orders.length} total orders
-                </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <LineChart className="w-4 h-4 text-[#526071]" />
+                <div>
+                  <h2 className="text-sm font-bold text-[#14181F]">
+                    Most Requested Lab Tests
+                  </h2>
+                  <p className="text-[11px] text-[#64748B]">
+                    {labCompletionRate}% turnaround · {db.orders.length} total orders
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setDetailModal('tests')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F8FAFC] hover:bg-[#14181F] text-[#14181F] hover:text-white border border-[#DCE4EE] hover:border-[#14181F] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>View Details</span>
+              </button>
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-12 gap-4 items-end">
-            <div className="col-span-4">
-              <p className="text-4xl font-light text-[#14181F] font-mono-tabular">
-                {labCompletionRate}%
-              </p>
-              <p className="text-[11px] text-[#64748B] mt-1 leading-snug">
-                completed test turnaround rate
-              </p>
-            </div>
-
-            {/* Vertical Barcode Tick Columns */}
-            <div className="col-span-8 grid grid-cols-4 gap-3">
-              {labTestsStats.map((test, idx) => {
-                const tickCount = Math.max(4, Math.round((test.sharePct / 50) * 14));
-                const isCoral = idx >= 2;
-                return (
-                  <div key={test.id} className="border-l border-[#E2E8F0] pl-2.5">
-                    <p className="text-[11px] text-[#64748B] truncate">{test.shortName}</p>
-                    <p className="text-lg font-light text-[#14181F] font-mono-tabular leading-tight">
-                      {test.count}
-                    </p>
-                    <p className="text-[10px] text-[#8492A6] mb-2 font-mono-tabular">
-                      {test.sharePct}% share
-                    </p>
-                    {/* Dense vertical tick bars */}
-                    <div className="flex items-end gap-[2px] h-11">
-                      {Array.from({ length: 14 }).map((_, i) => {
-                        const active = i < tickCount;
-                        return (
-                          <span
-                            key={i}
-                            className={`w-[2px] rounded-full ${
-                              !active
-                                ? 'h-4 bg-[#E2E8F0]'
-                                : isCoral
-                                ? 'h-10 bg-[#D96B43]'
-                                : 'h-10 bg-[#14181F]'
-                            }`}
-                          />
-                        );
-                      })}
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {labTestsStats.map((test, idx) => {
+              const tickCount = Math.max(4, Math.round((test.sharePct / 50) * 14));
+              const isCoral = idx >= 2;
+              return (
+                <button
+                  key={test.id}
+                  type="button"
+                  onClick={() => setDetailModal('tests')}
+                  className="text-left p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4] hover:border-[#14181F] transition-colors cursor-pointer flex flex-col justify-between gap-2.5"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#14181F] leading-snug">
+                        {test.fullName}
+                      </p>
+                      <span className="text-sm font-semibold text-[#14181F] font-mono-tabular shrink-0">
+                        {test.count}
+                      </span>
                     </div>
+                    <p className="text-[11px] text-[#64748B] font-mono-tabular mt-0.5">
+                      {test.sharePct}% share · PKR {test.price.toLocaleString()}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
+
+                  <div className="flex items-end gap-[3px] h-7">
+                    {Array.from({ length: 16 }).map((_, i) => {
+                      const active = i < tickCount;
+                      return (
+                        <span
+                          key={i}
+                          className={`w-[2.5px] rounded-full ${
+                            !active
+                              ? 'h-3 bg-[#E2E8F0]'
+                              : isCoral
+                              ? 'h-7 bg-[#D96B43]'
+                              : 'h-7 bg-[#14181F]'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* 3. Doctor Performance & Clinical KPIs Radar Chart (mirrors Clinical KPIs card) */}
+        {/* 3. Doctor Performance & Clinical KPIs Radar Chart + Detail View */}
         <div className="lg:col-span-3 surface-card p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <Stethoscope className="w-4 h-4 text-[#526071]" />
-              <div>
-                <h2 className="text-sm font-bold text-[#14181F]">Doctor Performance</h2>
-                <p className="text-[11px] text-[#64748B]">Clinical KPIs vs target</p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Stethoscope className="w-4 h-4 text-[#526071]" />
+                <div>
+                  <h2 className="text-sm font-bold text-[#14181F]">Doctor Performance</h2>
+                  <p className="text-[11px] text-[#64748B]">Clinical KPIs vs target</p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setDetailModal('doctors')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F8FAFC] hover:bg-[#14181F] text-[#14181F] hover:text-white border border-[#DCE4EE] hover:border-[#14181F] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Eye className="w-3 h-3" />
+                <span>Details</span>
+              </button>
             </div>
           </div>
 
@@ -784,20 +922,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </svg>
           </div>
 
-          <div className="space-y-1.5 border-t border-[#EEF2F7] pt-3">
+          <div className="space-y-2 border-t border-[#EEF2F7] pt-3">
             {doctorMetrics.map((doc) => (
-              <div key={doc.id} className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#14181F] truncate">{doc.name}</span>
-                <span className="font-mono-tabular text-[#526071] shrink-0">
-                  {doc.visits} visits · {doc.tests} tests
-                </span>
-              </div>
+              <button
+                key={doc.id}
+                type="button"
+                onClick={() => setDetailModal('doctors')}
+                className="w-full text-left flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#14181F] truncate">{doc.name}</p>
+                  <p className="text-[10px] text-[#64748B] truncate">{doc.specialization}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-xs font-mono-tabular font-semibold text-[#14181F]">
+                    {doc.visits} visits
+                  </p>
+                  <p className="text-[10px] font-mono-tabular text-[#526071]">
+                    {doc.completionRate}% done · {doc.tests} tests
+                  </p>
+                </div>
+              </button>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Bottom Row: Revenue Trends & Patient Growth Statistics (mirrors Financial Snapshot) */}
+      {/* Bottom Row: Revenue Trends (All Clinic Streams) & Patient Growth Statistics */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Revenue Trends */}
         <div className="lg:col-span-6 surface-card p-6 flex flex-col justify-between">
@@ -805,7 +956,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <div>
               <h2 className="text-sm font-bold text-[#14181F]">Revenue Trends</h2>
               <p className="text-[11px] text-[#64748B]">
-                Estimated diagnostic billing over last 6 months
+                Doctor consultation fees, lab diagnostics &amp; registration fees (6m)
               </p>
               <p className="text-3xl font-light text-[#14181F] font-mono-tabular mt-2">
                 PKR {totalRevenue.toLocaleString()}
@@ -815,7 +966,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateSection('reports')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <span>Open Reports</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -823,21 +974,55 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             )}
           </div>
 
-          <div className="mt-6 h-28 flex items-end gap-3 border-b border-[#E5ECF4] pb-2">
+          <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-[#526071]">
+            <span className="inline-flex items-center gap-1.5 font-mono-tabular">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#14181F]" />
+              Doctor Fees: <strong className="text-[#14181F]">PKR {totalDoctorFees.toLocaleString()}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono-tabular">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#7B93F0]" />
+              Lab Tests: <strong className="text-[#14181F]">PKR {totalLabRevenue.toLocaleString()}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono-tabular">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#D96B43]" />
+              Registration: <strong className="text-[#14181F]">PKR {totalRegistrationFees.toLocaleString()}</strong>
+            </span>
+          </div>
+
+          <div className="mt-5 h-28 flex items-end gap-3 border-b border-[#E5ECF4] pb-2">
             {revenueTrends.map((rev) => {
-              const hPct = rev.total === 0 ? 6 : Math.max(12, Math.round((rev.total / maxRevenue) * 100));
+              const totalPct = rev.total === 0 ? 6 : Math.max(14, Math.round((rev.total / maxRevenue) * 100));
+              const docPct = rev.total > 0 ? Math.round((rev.doctorFees / rev.total) * 100) : 0;
+              const labPct = rev.total > 0 ? Math.round((rev.labRevenue / rev.total) * 100) : 0;
+              const regPct = rev.total > 0 ? Math.max(0, 100 - docPct - labPct) : 0;
               return (
-                <div key={rev.ym} className="flex-1 flex flex-col items-center justify-end h-full gap-1">
+                <div
+                  key={rev.ym}
+                  title={`${rev.label}: Doctors PKR ${rev.doctorFees.toLocaleString()} · Lab PKR ${rev.labRevenue.toLocaleString()} · Reg PKR ${rev.registrationFees.toLocaleString()}`}
+                  className="flex-1 flex flex-col items-center justify-end h-full gap-1"
+                >
                   <span className="text-[10px] font-mono-tabular text-[#64748B]">
                     {rev.total > 0 ? rev.total.toLocaleString() : '0'}
                   </span>
-                  <div className="w-full max-w-[34px] flex-1 flex items-end">
-                    <div
-                      className={`w-full rounded-t-md ${
-                        rev.total > 0 ? 'bg-[#7B93F0]' : 'bg-[#E2E8F0]'
-                      }`}
-                      style={{ height: `${hPct}%` }}
-                    />
+                  <div className="w-full max-w-[36px] flex-1 flex items-end">
+                    {rev.total > 0 ? (
+                      <div
+                        className="w-full rounded-t-md overflow-hidden flex flex-col-reverse"
+                        style={{ height: `${totalPct}%` }}
+                      >
+                        {docPct > 0 && (
+                          <div className="w-full bg-[#14181F]" style={{ height: `${docPct}%` }} />
+                        )}
+                        {labPct > 0 && (
+                          <div className="w-full bg-[#7B93F0]" style={{ height: `${labPct}%` }} />
+                        )}
+                        {regPct > 0 && (
+                          <div className="w-full bg-[#D96B43]" style={{ height: `${regPct}%` }} />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="w-full rounded-t-md bg-[#E2E8F0]" style={{ height: '6%' }} />
+                    )}
                   </div>
                 </div>
               );
@@ -950,6 +1135,215 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </table>
           </div>
         </section>
+      )}
+
+      {/* Detail Modal: Most Requested Lab Tests OR Doctor Performance */}
+      {detailModal && (
+        <div
+          className="fixed inset-0 z-50 bg-[#14181F]/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDetailModal(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] overflow-y-auto bg-white rounded-[24px] shadow-2xl border border-[#DCE4EE] p-6 sm:p-7 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#E5ECF4] pb-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5B76E8]">
+                  Detailed Analytics Breakdown
+                </p>
+                <h3 className="text-xl font-bold text-[#14181F] mt-0.5">
+                  {detailModal === 'tests'
+                    ? 'Most Requested Lab Tests — Full Catalog Details'
+                    : 'Doctor Performance — Detailed Clinical Metrics'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailModal(null)}
+                className="p-2 rounded-full bg-[#F8FAFC] border border-[#DCE4EE] text-[#526071] hover:text-[#14181F] hover:border-[#14181F] cursor-pointer"
+                aria-label="Close details modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {detailModal === 'tests' ? (
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Catalog Tests</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {allLabTestsStats.length}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Orders</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {db.orders.filter((o) => o.status !== 'Cancelled').length}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Turnaround Rate</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {labCompletionRate}%
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Lab Billing</span>
+                    <p className="text-xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      PKR {allLabTestsStats.reduce((s, t) => s + t.revenue, 0).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
+                        <th className="py-2.5 px-3">Test Name</th>
+                        <th className="py-2.5 px-3">Sample</th>
+                        <th className="py-2.5 px-3">Reference</th>
+                        <th className="py-2.5 px-3 text-right">TAT</th>
+                        <th className="py-2.5 px-3 text-right">Price</th>
+                        <th className="py-2.5 px-3 text-right">Orders</th>
+                        <th className="py-2.5 px-3 text-right">Done / Pending</th>
+                        <th className="py-2.5 px-3 text-right">Share</th>
+                        <th className="py-2.5 px-3 text-right">Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F5F9]">
+                      {allLabTestsStats.map((t) => (
+                        <tr key={t.id} className="hover:bg-[#F8FAFC]">
+                          <td className="py-3 px-3 font-semibold text-[#14181F]">{t.fullName}</td>
+                          <td className="py-3 px-3 text-[#526071]">{t.sampleType}</td>
+                          <td className="py-3 px-3 font-mono-tabular text-xs text-[#526071]">
+                            {t.referenceRange} {t.unit !== '—' ? `(${t.unit})` : ''}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#526071]">
+                            {t.turnaroundHrs}h
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#14181F]">
+                            PKR {t.price.toLocaleString()}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#14181F]">
+                            {t.count}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-xs text-[#526071]">
+                            {t.completedCount} / {t.pendingCount}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular text-[#4E69D6] font-semibold">
+                            {t.sharePct}%
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-[#14181F]">
+                            PKR {t.revenue.toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Active Doctors</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {doctorMetrics.length}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Consultations</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {doctorMetrics.reduce((s, d) => s + d.visits, 0)}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Lab Tests Requested</span>
+                    <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      {doctorMetrics.reduce((s, d) => s + d.tests, 0)}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                    <span className="text-[11px] uppercase font-semibold text-[#64748B]">Consultation Fees</span>
+                    <p className="text-xl font-light text-[#14181F] font-mono-tabular mt-1">
+                      PKR {doctorMetrics.reduce((s, d) => s + d.consultationRevenue, 0).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {doctorMetrics.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4] space-y-3"
+                    >
+                      <div>
+                        <h4 className="text-sm font-bold text-[#14181F]">{doc.name}</h4>
+                        <p className="text-xs text-[#526071]">{doc.specialization}</p>
+                        <p className="text-[11px] font-mono-tabular text-[#64748B] mt-0.5">
+                          Fee: PKR {doc.fee.toLocaleString()} / visit · {doc.phone}
+                        </p>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-[#526071]">Completion Rate</span>
+                          <span className="font-mono-tabular font-semibold text-[#14181F]">
+                            {doc.completionRate}%
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
+                          <div
+                            className="h-full bg-[#14181F] rounded-full"
+                            style={{ width: `${doc.completionRate}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-[#E5ECF4]">
+                        <div>
+                          <span className="text-[#64748B] block">Total Visits</span>
+                          <span className="font-mono-tabular font-semibold text-[#14181F]">
+                            {doc.visits} ({doc.completed} done)
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] block">Queue Active</span>
+                          <span className="font-mono-tabular font-semibold text-[#14181F]">
+                            {doc.checkedIn} in · {doc.scheduled} sched
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] block">Lab Orders</span>
+                          <span className="font-mono-tabular font-semibold text-[#14181F]">
+                            {doc.tests} tests
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#64748B] block">Fees Earned</span>
+                          <span className="font-mono-tabular font-semibold text-[#4E69D6]">
+                            PKR {doc.consultationRevenue.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 border-t border-[#E5ECF4]">
+                        <span className="text-[10px] uppercase font-semibold text-[#64748B] block mb-1">
+                          Clinic Shifts
+                        </span>
+                        <p className="text-[11px] font-mono-tabular text-[#526071]">
+                          {doc.scheduleDays.length > 0 ? doc.scheduleDays.join(' · ') : 'Flexible shifts'}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

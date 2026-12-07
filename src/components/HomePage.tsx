@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CalendarCheck2, FlaskConical, FileText, Network, Plus, ArrowRight } from 'lucide-react';
+import { CalendarCheck2, FlaskConical, FileText, Network, ArrowRight } from 'lucide-react';
 
 interface HomePageProps {
   onNavigate: (page: 'staff-login' | 'patient-login' | 'register') => void;
@@ -40,8 +40,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             href="#top"
             className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#14181F] whitespace-nowrap shrink-0"
           >
-            <span className="w-9 h-9 rounded-full bg-[#14181F] text-white flex items-center justify-center">
-              <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span className="w-9 h-9 rounded-full bg-white border border-[#DCE4EE] p-1 overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/c01a4dbf74c3b6eb322bab283757962b.jpg_8a129999.jpeg"
+                alt="MediTrace logo"
+                className="w-full h-full object-contain"
+              />
             </span>
             <span>MediTrace</span>
           </a>

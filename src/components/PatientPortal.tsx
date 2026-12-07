@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { LogOut, Plus, Printer } from 'lucide-react';
+import { LogOut, Printer, ShieldCheck } from 'lucide-react';
 import { MediTraceDatabase, UserAccount } from '../types/meditrace';
-import { bookAppointmentRecord, getFreeSlotsForDoctor } from '../data/meditraceStore';
+import { getFreeSlotsForDoctor } from '../data/meditraceStore';
+import { bookAppointmentApi, updateAppointmentApi } from '../lib/api';
 import { StatusLabel } from './StatusText';
 
 interface PatientPortalProps {
@@ -26,9 +27,6 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [selectedTime, setSelectedTime] = useState('');
   const [reason, setReason] = useState('');
-  const [currentPw, setCurrentPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   if (!patient) {
@@ -85,21 +83,20 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
 
   const freeSlots = doctorId && date ? getFreeSlotsForDoctor(db, Number(doctorId), date) : [];
 
-  const handleBook = (e: React.FormEvent) => {
+  const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       if (!doctorId || !selectedTime) throw new Error('Select a doctor and an available time slot.');
-      const { db: nextDb } = bookAppointmentRecord(db, {
+      const res = await bookAppointmentApi({
         patient_id: patient.patient_id,
         physician_id: Number(doctorId),
-        booked_by: user.user_id,
         appointment_date: date,
         start_time: selectedTime,
         reason,
         booking_source: 'Online',
         initialStatus: 'Scheduled',
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setSelectedTime('');
       setReason('');
       setMsg({ type: 'ok', text: 'Appointment booked successfully.' });
@@ -108,32 +105,26 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
     }
   };
 
-  const handlePasswordChange = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (currentPw !== user.password) {
-      setMsg({ type: 'err', text: 'Current password is incorrect.' });
-      return;
+  const handleCancelAppt = async (appointmentId: number) => {
+    try {
+      const res = await updateAppointmentApi(appointmentId, { status: 'Cancelled' });
+      onUpdateDb(res.db);
+      setMsg({ type: 'ok', text: 'Appointment cancelled.' });
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Unable to cancel appointment.' });
     }
-    if (newPw.length < 6 || newPw !== confirmPw) {
-      setMsg({ type: 'err', text: 'New password must be at least 6 characters and match.' });
-      return;
-    }
-    onUpdateDb({
-      ...db,
-      users: db.users.map((u) => (u.user_id === user.user_id ? { ...u, password: newPw } : u)),
-    });
-    setCurrentPw('');
-    setNewPw('');
-    setConfirmPw('');
-    setMsg({ type: 'ok', text: 'Password updated successfully.' });
   };
 
   return (
     <div className="min-h-screen">
       <header className="no-print bg-[#EDF2F7]/85 backdrop-blur border-b border-[#DCE4EE] px-6 h-16 flex items-center justify-between">
         <div className="flex items-center gap-2.5 font-bold text-[#14181F]">
-          <span className="w-8 h-8 rounded-full bg-[#14181F] text-white flex items-center justify-center">
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span className="w-8 h-8 rounded-full bg-white border border-[#DCE4EE] p-1 overflow-hidden flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/c01a4dbf74c3b6eb322bab283757962b.jpg_8a129999.jpeg"
+              alt="MediTrace logo"
+              className="w-full h-full object-contain"
+            />
           </span>
           <span>MediTrace</span>
         </div>
@@ -374,6 +365,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3">Reason</th>
                   <th className="py-2.5 px-3">Diagnosis</th>
+                  <th className="py-2.5 px-3 no-print">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F1F5F9]">
@@ -389,6 +381,17 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-[#526071]">{a.reason ?? '—'}</td>
                       <td className="py-2.5 px-3 text-[#526071]">{a.diagnosis ?? '—'}</td>
+                      <td className="py-2.5 px-3">
+                        {a.status === 'Scheduled' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelAppt(a.appointment_id)}
+                            className="no-print px-3 py-1 text-xs font-medium text-rose-700 border border-rose-200 rounded-full hover:bg-rose-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -425,42 +428,24 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
             </table>
           </section>
 
-          <section className="surface-card p-6">
-            <h2 className="text-base font-bold text-[#14181F] mb-3">Change Password</h2>
-            <form onSubmit={handlePasswordChange} className="space-y-3">
-              <input
-                type="password"
-                placeholder="Current password"
-                value={currentPw}
-                onChange={(e) => setCurrentPw(e.target.value)}
-                required
-                className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl"
-              />
-              <input
-                type="password"
-                placeholder="New password (min 6 chars)"
-                value={newPw}
-                onChange={(e) => setNewPw(e.target.value)}
-                minLength={6}
-                required
-                className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl"
-              />
-              <input
-                type="password"
-                placeholder="Confirm new password"
-                value={confirmPw}
-                onChange={(e) => setConfirmPw(e.target.value)}
-                minLength={6}
-                required
-                className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl"
-              />
-              <button
-                type="submit"
-                className="px-5 py-2 text-sm font-semibold text-white bg-[#14181F] hover:bg-[#262D38] rounded-full cursor-pointer"
-              >
-                Update Password
-              </button>
-            </form>
+          <section className="surface-card p-6 space-y-3">
+            <div className="flex items-center gap-2 text-[#4E69D6]">
+              <ShieldCheck className="w-5 h-5" />
+              <h2 className="text-base font-bold text-[#14181F]">Portal Account Security</h2>
+            </div>
+            <p className="text-sm text-[#526071]">
+              Your MediTrace Patient Portal is protected by Google Sign-In.
+            </p>
+            <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4] text-xs space-y-1.5">
+              <div>
+                <span className="text-[#64748B] uppercase font-semibold">Linked Email: </span>
+                <span className="font-medium text-[#14181F]">{user.email ?? patient.email ?? '—'}</span>
+              </div>
+              <div>
+                <span className="text-[#64748B] uppercase font-semibold">Patient ID: </span>
+                <span className="font-mono-tabular font-semibold text-[#14181F]">#{patient.patient_id}</span>
+              </div>
+            </div>
           </section>
         </div>
       </main>

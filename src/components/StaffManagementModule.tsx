@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Stethoscope, UserCog, X } from 'lucide-react';
 import { MediTraceDatabase, StaffRole, StaffSubTab } from '../types/meditrace';
-import { createStaffAccountRecord } from '../data/meditraceStore';
+import {
+  createStaffAccountApi,
+  togglePhysicianActiveApi,
+  toggleStaffActiveApi,
+} from '../lib/api';
 import { StatusLabel } from './StatusText';
 
 interface StaffManagementModuleProps {
@@ -41,6 +45,7 @@ export const StaffManagementModule: React.FC<StaffManagementModuleProps> = ({
 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<StaffRole>('Receptionist');
   const [specialization, setSpecialization] = useState('');
@@ -48,23 +53,25 @@ export const StaffManagementModule: React.FC<StaffManagementModuleProps> = ({
 
   const staffUsers = db.users.filter((u) => u.role !== 'Patient');
 
-  const handleCreateAccount = (e: React.FormEvent) => {
+  const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       if (password.length < 6) {
         throw new Error('Temporary password must be at least 6 characters.');
       }
-      const nextDb = createStaffAccountRecord(db, {
+      const res = await createStaffAccountApi({
         full_name: fullName,
         username,
+        email: staffEmail,
         password,
         role,
         specialization,
         phone,
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setFullName('');
       setUsername('');
+      setStaffEmail('');
       setPassword('');
       setSpecialization('');
       setPhone('');
@@ -77,22 +84,28 @@ export const StaffManagementModule: React.FC<StaffManagementModuleProps> = ({
     }
   };
 
-  const toggleAccountActive = (userId: number) => {
-    onUpdateDb({
-      ...db,
-      users: db.users.map((u) =>
-        u.user_id === userId ? { ...u, is_active: !u.is_active } : u
-      ),
-    });
+  const toggleAccountActive = async (userId: number) => {
+    try {
+      const res = await toggleStaffActiveApi(userId);
+      onUpdateDb(res.db);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update staff status.',
+      });
+    }
   };
 
-  const toggleDoctorActive = (physicianId: number) => {
-    onUpdateDb({
-      ...db,
-      physicians: db.physicians.map((d) =>
-        d.physician_id === physicianId ? { ...d, is_active: !d.is_active } : d
-      ),
-    });
+  const toggleDoctorActive = async (physicianId: number) => {
+    try {
+      const res = await togglePhysicianActiveApi(physicianId);
+      onUpdateDb(res.db);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update physician status.',
+      });
+    }
   };
 
   return (
@@ -252,6 +265,18 @@ export const StaffManagementModule: React.FC<StaffManagementModuleProps> = ({
               <div>
                 <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Username</label>
                 <input value={username} onChange={(e) => setUsername(e.target.value)} required className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
+                  Google Email (for Staff Sign-In)
+                </label>
+                <input
+                  type="email"
+                  value={staffEmail}
+                  onChange={(e) => setStaffEmail(e.target.value)}
+                  placeholder="staff@gmail.com"
+                  className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Temporary Password</label>

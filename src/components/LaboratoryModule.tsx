@@ -9,10 +9,10 @@ import {
   UserAccount,
 } from '../types/meditrace';
 import {
-  createTestOrderRecord,
-  enterLabResultRecord,
-  updateSampleStatusRecord,
-} from '../data/meditraceStore';
+  createTestOrderApi,
+  enterLabResultApi,
+  updateSampleStatusApi,
+} from '../lib/api';
 import { StatusLabel } from './StatusText';
 
 interface LaboratoryModuleProps {
@@ -103,18 +103,18 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
     });
   }, [db.orders, db.samples, db.results]);
 
-  const handleOrderTest = (e: React.FormEvent) => {
+  const handleOrderTest = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const aid = Number(selectedApptId);
       const tid = Number(selectedTestId);
       if (!aid || !tid) throw new Error('Select both a clinic visit and a lab test.');
-      const nextDb = createTestOrderRecord(db, {
+      const res = await createTestOrderApi({
         appointment_id: aid,
         test_type_id: tid,
         clinical_note: clinicalNote,
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setClinicalNote('');
       setFeedback({
         type: 'ok',
@@ -128,10 +128,10 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
     }
   };
 
-  const handleSampleStatus = (sampleId: number, status: SampleStatus) => {
+  const handleSampleStatus = async (sampleId: number, status: SampleStatus) => {
     try {
-      const nextDb = updateSampleStatusRecord(db, sampleId, status, user.user_id);
-      onUpdateDb(nextDb);
+      const res = await updateSampleStatusApi(sampleId, status);
+      onUpdateDb(res.db);
       setFeedback({ type: 'ok', text: `Sample updated to ${status}.` });
     } catch (err) {
       setFeedback({
@@ -141,21 +141,20 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
     }
   };
 
-  const handleSaveResult = (e: React.FormEvent) => {
+  const handleSaveResult = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const oid = Number(resultOrderId);
       if (!oid || !resultValue.trim()) {
         throw new Error('Select an order and enter the test result value.');
       }
-      const nextDb = enterLabResultRecord(db, {
+      const res = await enterLabResultApi({
         order_id: oid,
         result_value: resultValue,
         flag: resultFlag,
         remarks: resultRemarks,
-        entered_by: user.user_id,
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setResultOrderId('');
       setResultValue('');
       setResultRemarks('');

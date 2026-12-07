@@ -86,8 +86,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           }}
           className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#14181F] cursor-pointer whitespace-nowrap"
         >
-          <span className="w-9 h-9 rounded-full bg-[#14181F] text-white flex items-center justify-center shrink-0">
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span className="w-9 h-9 rounded-full bg-white border border-[#DCE4EE] p-1 overflow-hidden flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/c01a4dbf74c3b6eb322bab283757962b.jpg_8a129999.jpeg"
+              alt="MediTrace logo"
+              className="w-full h-full object-contain"
+            />
           </span>
           <span>MediTrace</span>
         </button>
@@ -333,7 +337,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           <button
             type="button"
             onClick={onResetDemoData}
-            title="Reset sample clinic data"
+            title="Refresh clinic data"
             className="p-2 text-[#526071] hover:text-[#14181F] bg-white border border-[#DCE4EE] hover:bg-[#EDF2F7] rounded-full transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />

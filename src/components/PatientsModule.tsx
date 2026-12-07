@@ -21,11 +21,13 @@ import {
   UserAccount,
 } from '../types/meditrace';
 import {
-  bookAppointmentRecord,
   exportRowsToExcelCsv,
-  randomTempPassword,
-  registerPatientRecord,
 } from '../data/meditraceStore';
+import {
+  bookAppointmentApi,
+  createPatientApi,
+  updateAppointmentApi,
+} from '../lib/api';
 import { StatusLabel } from './StatusText';
 
 interface PatientsModuleProps {
@@ -105,10 +107,10 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       );
   }, [db.appointments, role, physicianRecord]);
 
-  const handleRegisterPatient = (e: React.FormEvent) => {
+  const handleRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const { db: nextDb, patient, tempPassword } = registerPatientRecord(db, {
+      const res = await createPatientApi({
         first_name: first,
         last_name: last,
         date_of_birth: dob,
@@ -117,17 +119,17 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
         email,
         address,
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setFirst('');
       setLast('');
       setDob('');
       setPhone('');
       setEmail('');
       setAddress('');
-      setApptPatientId(String(patient.patient_id));
+      setApptPatientId(String(res.patient.patient_id));
       setFeedback({
         type: 'ok',
-        text: `Patient registered. Patient ID: #${patient.patient_id} · Portal password: ${tempPassword}`,
+        text: `Patient registered successfully. Patient ID: #${res.patient.patient_id}`,
       });
     } catch (err) {
       setFeedback({
@@ -148,7 +150,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     }
   };
 
-  const handleBookAppointment = (e: React.FormEvent) => {
+  const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const pid = Number(apptPatientId);
@@ -156,17 +158,16 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
       if (!pid || !docId) throw new Error('Please choose both a patient and a doctor.');
 
       const source: BookingSource = bookingMode === 'Walk-in' ? 'Walk-in' : 'Call';
-      const { db: nextDb } = bookAppointmentRecord(db, {
+      const res = await bookAppointmentApi({
         patient_id: pid,
         physician_id: docId,
-        booked_by: user.user_id,
         appointment_date: apptDate,
         start_time: apptTime,
         reason: apptReason,
         booking_source: source,
         initialStatus: source === 'Walk-in' ? 'Checked-In' : 'Scheduled',
       });
-      onUpdateDb(nextDb);
+      onUpdateDb(res.db);
       setApptReason('');
       setFeedback({
         type: 'ok',
@@ -183,14 +184,17 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     }
   };
 
-  const handleStatusChange = (appointmentId: number, status: AppointmentStatus) => {
-    onUpdateDb({
-      ...db,
-      appointments: db.appointments.map((a) =>
-        a.appointment_id === appointmentId ? { ...a, status } : a
-      ),
-    });
-    setFeedback({ type: 'ok', text: `Appointment #${appointmentId} marked ${status}.` });
+  const handleStatusChange = async (appointmentId: number, status: AppointmentStatus) => {
+    try {
+      const res = await updateAppointmentApi(appointmentId, { status });
+      onUpdateDb(res.db);
+      setFeedback({ type: 'ok', text: `Appointment #${appointmentId} marked ${status}.` });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update appointment status.',
+      });
+    }
   };
 
   const startEditAppointment = (apptId: number) => {
@@ -204,73 +208,37 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
     setEditDiagnosis(a.diagnosis ?? '');
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingApptId) return;
-    onUpdateDb({
-      ...db,
-      appointments: db.appointments.map((a) => {
-        if (a.appointment_id !== editingApptId) return a;
-        return {
-          ...a,
-          appointment_date:
-            role === 'Receptionist' || role === 'Administrator' ? editDate : a.appointment_date,
-          start_time:
-            role === 'Receptionist' || role === 'Administrator' ? editTime : a.start_time,
-          physician_id:
-            (role === 'Receptionist' || role === 'Administrator') && editDoctorId
-              ? Number(editDoctorId)
-              : a.physician_id,
-          reason:
-            role === 'Receptionist' || role === 'Administrator'
-              ? editReason.trim() || null
-              : a.reason,
-          diagnosis:
-            role === 'Physician' || role === 'Administrator'
-              ? editDiagnosis.trim() || null
-              : a.diagnosis,
-        };
-      }),
-    });
-    setEditingApptId(null);
-    setFeedback({ type: 'ok', text: 'Appointment details saved.' });
-  };
-
-  const handleResetPortalPassword = (patient: Patient) => {
-    const temp = randomTempPassword();
-    if (patient.user_id) {
-      onUpdateDb({
-        ...db,
-        users: db.users.map((u) =>
-          u.user_id === patient.user_id ? { ...u, password: temp } : u
-        ),
+    try {
+      const res = await updateAppointmentApi(editingApptId, {
+        appointment_date:
+          role === 'Receptionist' || role === 'Administrator' ? editDate : undefined,
+        start_time:
+          role === 'Receptionist' || role === 'Administrator' ? editTime : undefined,
+        physician_id:
+          (role === 'Receptionist' || role === 'Administrator') && editDoctorId
+            ? Number(editDoctorId)
+            : undefined,
+        reason:
+          role === 'Receptionist' || role === 'Administrator'
+            ? editReason.trim() || null
+            : undefined,
+        diagnosis:
+          role === 'Physician' || role === 'Administrator'
+            ? editDiagnosis.trim() || null
+            : undefined,
       });
-    } else {
-      const nextUid = db.counters.user + 1;
-      onUpdateDb({
-        ...db,
-        users: [
-          ...db.users,
-          {
-            user_id: nextUid,
-            username: String(patient.patient_id),
-            password: temp,
-            full_name: `${patient.first_name} ${patient.last_name}`,
-            role: 'Patient',
-            is_active: true,
-            created_at: new Date().toISOString().slice(0, 10),
-          },
-        ],
-        patients: db.patients.map((p) =>
-          p.patient_id === patient.patient_id ? { ...p, user_id: nextUid } : p
-        ),
-        counters: { ...db.counters, user: nextUid },
+      onUpdateDb(res.db);
+      setEditingApptId(null);
+      setFeedback({ type: 'ok', text: 'Appointment details saved.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save appointment details.',
       });
     }
-    setFeedback({
-      type: 'ok',
-      text: `Portal password for #${patient.patient_id} (${patient.first_name} ${patient.last_name}) reset to: ${temp}`,
-    });
   };
 
   const patientHistoryRows = useMemo(() => {
@@ -413,7 +381,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
           <div>
             <h2 className="text-base font-bold text-[#14181F]">Register Patient</h2>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Generates a permanent Patient ID and temporary portal password automatically.
+              Creates a permanent Patient ID and saves the patient record to the clinic database.
             </p>
           </div>
 
@@ -895,16 +863,14 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                               </span>
                             </button>
                           </td>
-                          <td className="py-2.5 px-3">
-                            {(role === 'Administrator' || role === 'Receptionist') && (
-                              <button
-                                type="button"
-                                onClick={() => handleResetPortalPassword(p)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#14181F] border border-[#D4DDE8] rounded-full hover:border-[#14181F] cursor-pointer whitespace-nowrap"
-                              >
-                                <KeyRound className="w-3 h-3" />
-                                <span>Reset Portal Password</span>
-                              </button>
+                          <td className="py-2.5 px-3 text-xs text-[#526071]">
+                            {p.email ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-[#14181F]">
+                                <KeyRound className="w-3 h-3 text-[#4E69D6]" />
+                                <span>{p.email}</span>
+                              </span>
+                            ) : (
+                              <span>Walk-in / Clinic Only</span>
                             )}
                           </td>
                         </tr>

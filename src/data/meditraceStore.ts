@@ -11,6 +11,20 @@ import {
 } from '../types/meditrace';
 
 const STORAGE_KEY = 'meditrace_db_v1';
+export const REGISTRATION_FEE = 500;
+
+export function getPhysicianFee(physician?: {
+  consultation_fee?: number;
+  specialization?: string;
+}): number {
+  if (typeof physician?.consultation_fee === 'number' && physician.consultation_fee > 0) {
+    return physician.consultation_fee;
+  }
+  const spec = physician?.specialization?.toLowerCase() ?? '';
+  if (spec.includes('internal')) return 2000;
+  if (spec.includes('pediatric')) return 1800;
+  return 1500;
+}
 
 function isoDateDaysOffset(daysOffset: number): string {
   const d = new Date();
@@ -61,9 +75,9 @@ export function createSeedDatabase(): MediTraceDatabase {
       { patient_id: 8, user_id: null, first_name: 'Sadia', last_name: 'Imran', date_of_birth: '1993-08-25', gender: 'Female', phone: '0333-8877661', email: 'sadia.imran@example.com', address: 'PECHS Block 6, Karachi', registered_at: isoMonthDate(0, 4) },
     ],
     physicians: [
-      { physician_id: 1, user_id: 3, full_name: 'Dr. Ahmed Raza', specialization: 'General Physician', phone: '0300-1111111', is_active: true },
-      { physician_id: 2, user_id: 4, full_name: 'Dr. Fatima Siddiqui', specialization: 'Internal Medicine', phone: '0300-2222222', is_active: true },
-      { physician_id: 3, user_id: 5, full_name: 'Dr. Kamran Ali', specialization: 'Pediatrics', phone: '0300-3333333', is_active: true },
+      { physician_id: 1, user_id: 3, full_name: 'Dr. Ahmed Raza', specialization: 'General Physician', phone: '0300-1111111', consultation_fee: 1500, is_active: true },
+      { physician_id: 2, user_id: 4, full_name: 'Dr. Fatima Siddiqui', specialization: 'Internal Medicine', phone: '0300-2222222', consultation_fee: 2000, is_active: true },
+      { physician_id: 3, user_id: 5, full_name: 'Dr. Kamran Ali', specialization: 'Pediatrics', phone: '0300-3333333', consultation_fee: 1800, is_active: true },
     ],
     availability: [
       { availability_id: 1, physician_id: 1, day_of_week: 1, start_time: '09:00', end_time: '13:00' },
@@ -506,6 +520,7 @@ export function createStaffAccountRecord(
         full_name: input.full_name.trim(),
         specialization: input.specialization?.trim() || 'General Medicine',
         phone: input.phone?.trim() || null,
+        consultation_fee: 1500,
         is_active: true,
       },
     ];

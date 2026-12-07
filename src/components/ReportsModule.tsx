@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FileSpreadsheet, Printer } from 'lucide-react';
 import { MediTraceDatabase, ReportSubTab } from '../types/meditrace';
-import { exportRowsToExcelCsv } from '../data/meditraceStore';
+import { REGISTRATION_FEE, exportRowsToExcelCsv, getPhysicianFee } from '../data/meditraceStore';
 import { StatusLabel } from './StatusText';
 
 interface ReportsModuleProps {
@@ -54,20 +54,72 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({ db }) => {
 
   const revenueReportRows = useMemo(() => {
     const priceMap = new Map(db.testTypes.map((t) => [t.test_type_id, t.price]));
-    const byMonth = new Map<string, { month: string; testsSold: number; completed: number; revenue: number }>();
+    const physicianMap = new Map(db.physicians.map((p) => [p.physician_id, p]));
+    const byMonth = new Map<
+      string,
+      {
+        month: string;
+        consultations: number;
+        doctorFees: number;
+        testsSold: number;
+        completed: number;
+        labRevenue: number;
+        registrations: number;
+        registrationFees: number;
+        revenue: number;
+      }
+    >();
+
+    const getBucket = (month: string) => {
+      const existing = byMonth.get(month);
+      if (existing) return existing;
+      const fresh = {
+        month,
+        consultations: 0,
+        doctorFees: 0,
+        testsSold: 0,
+        completed: 0,
+        labRevenue: 0,
+        registrations: 0,
+        registrationFees: 0,
+        revenue: 0,
+      };
+      byMonth.set(month, fresh);
+      return fresh;
+    };
+
+    for (const a of db.appointments) {
+      if (a.status === 'Cancelled' || a.status === 'No-Show') continue;
+      const cur = getBucket(a.appointment_date.slice(0, 7));
+      const fee = getPhysicianFee(physicianMap.get(a.physician_id));
+      cur.consultations += 1;
+      cur.doctorFees += fee;
+      cur.revenue += fee;
+    }
 
     for (const o of db.orders) {
       if (o.status === 'Cancelled') continue;
-      const month = o.ordered_at.slice(0, 7);
-      const cur = byMonth.get(month) ?? { month, testsSold: 0, completed: 0, revenue: 0 };
+      const cur = getBucket(o.ordered_at.slice(0, 7));
+      const price = priceMap.get(o.test_type_id) ?? 0;
       cur.testsSold += 1;
       if (o.status === 'Completed') cur.completed += 1;
-      cur.revenue += priceMap.get(o.test_type_id) ?? 0;
-      byMonth.set(month, cur);
+      cur.labRevenue += price;
+      cur.revenue += price;
     }
-    return Array.from(byMonth.values()).sort((a, b) => b.month.localeCompare(a.month));
-  }, [db.orders, db.testTypes]);
 
+    for (const p of db.patients) {
+      const cur = getBucket(p.registered_at.slice(0, 7));
+      cur.registrations += 1;
+      cur.registrationFees += REGISTRATION_FEE;
+      cur.revenue += REGISTRATION_FEE;
+    }
+
+    return Array.from(byMonth.values()).sort((a, b) => b.month.localeCompare(a.month));
+  }, [db.appointments, db.physicians, db.orders, db.testTypes, db.patients]);
+
+  const totalDoctorFees = revenueReportRows.reduce((s, r) => s + r.doctorFees, 0);
+  const totalLabRevenue = revenueReportRows.reduce((s, r) => s + r.labRevenue, 0);
+  const totalRegFees = revenueReportRows.reduce((s, r) => s + r.registrationFees, 0);
   const totalRevenue = revenueReportRows.reduce((s, r) => s + r.revenue, 0);
 
   const handleExportExcel = () => {
@@ -103,8 +155,28 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({ db }) => {
     } else {
       exportRowsToExcelCsv(
         'meditrace_revenue_reports.csv',
-        ['Month', 'Tests Ordered', 'Tests Completed', 'Estimated Revenue (PKR)'],
-        revenueReportRows.map((r) => [r.month, r.testsSold, r.completed, r.revenue])
+        [
+          'Month',
+          'Consultations',
+          'Doctor Fees (PKR)',
+          'Tests Ordered',
+          'Tests Completed',
+          'Lab Revenue (PKR)',
+          'New Registrations',
+          'Registration Fees (PKR)',
+          'Total Clinic Revenue (PKR)',
+        ],
+        revenueReportRows.map((r) => [
+          r.month,
+          r.consultations,
+          r.doctorFees,
+          r.testsSold,
+          r.completed,
+          r.labRevenue,
+          r.registrations,
+          r.registrationFees,
+          r.revenue,
+        ])
       );
     }
   };
@@ -259,23 +331,29 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({ db }) => {
 
         {subTab === 'revenue' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
-                <span className="text-xs uppercase font-semibold text-[#64748B]">Total Diagnostic Revenue</span>
+                <span className="text-xs uppercase font-semibold text-[#64748B]">Total Clinic Revenue</span>
                 <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
                   PKR {totalRevenue.toLocaleString()}
                 </p>
               </div>
               <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
-                <span className="text-xs uppercase font-semibold text-[#64748B]">Total Tests Billed</span>
+                <span className="text-xs uppercase font-semibold text-[#64748B]">Doctor Consultation Fees</span>
                 <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
-                  {db.orders.filter((o) => o.status !== 'Cancelled').length}
+                  PKR {totalDoctorFees.toLocaleString()}
                 </p>
               </div>
               <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
-                <span className="text-xs uppercase font-semibold text-[#64748B]">Completed Tests</span>
+                <span className="text-xs uppercase font-semibold text-[#64748B]">Lab Test Revenue</span>
                 <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
-                  {db.orders.filter((o) => o.status === 'Completed').length}
+                  PKR {totalLabRevenue.toLocaleString()}
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                <span className="text-xs uppercase font-semibold text-[#64748B]">Registration Fees</span>
+                <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                  PKR {totalRegFees.toLocaleString()}
                 </p>
               </div>
             </div>
@@ -285,17 +363,33 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({ db }) => {
                 <thead>
                   <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
                     <th className="py-2.5 px-3">Month</th>
-                    <th className="py-2.5 px-3 text-right">Tests Ordered</th>
-                    <th className="py-2.5 px-3 text-right">Tests Completed</th>
-                    <th className="py-2.5 px-3 text-right">Estimated Revenue (PKR)</th>
+                    <th className="py-2.5 px-3 text-right">Consultations</th>
+                    <th className="py-2.5 px-3 text-right">Doctor Fees</th>
+                    <th className="py-2.5 px-3 text-right">Lab Tests</th>
+                    <th className="py-2.5 px-3 text-right">Lab Revenue</th>
+                    <th className="py-2.5 px-3 text-right">Registrations</th>
+                    <th className="py-2.5 px-3 text-right">Reg. Fees</th>
+                    <th className="py-2.5 px-3 text-right">Total Revenue</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9]">
                   {revenueReportRows.map((r) => (
                     <tr key={r.month} className="hover:bg-[#F8FAFC]">
                       <td className="py-2.5 px-3 font-mono-tabular font-semibold">{r.month}</td>
-                      <td className="py-2.5 px-3 font-mono-tabular text-right">{r.testsSold}</td>
-                      <td className="py-2.5 px-3 font-mono-tabular text-right">{r.completed}</td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">{r.consultations}</td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">
+                        PKR {r.doctorFees.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">
+                        {r.testsSold} ({r.completed} done)
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">
+                        PKR {r.labRevenue.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">{r.registrations}</td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-right">
+                        PKR {r.registrationFees.toLocaleString()}
+                      </td>
                       <td className="py-2.5 px-3 font-mono-tabular text-right font-semibold text-[#14181F]">
                         PKR {r.revenue.toLocaleString()}
                       </td>
