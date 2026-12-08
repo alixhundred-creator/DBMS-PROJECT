@@ -368,7 +368,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0 print-full">
         {/* Top Reference Header Bar */}
-        <header className="no-print sticky top-0 z-20 bg-[#EDF2F7]/85 backdrop-blur-md h-18 px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-20 bg-[#000000]/85 backdrop-blur-md h-18 px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
