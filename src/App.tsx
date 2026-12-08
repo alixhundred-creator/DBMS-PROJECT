@@ -1,10 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { onIdTokenChanged, signOut } from 'firebase/auth';
-import { auth } from './lib/firebase';
+import React, { useState } from 'react';
 import {
   fetchBootstrapApi,
   setInMemoryAuthToken,
-  syncSessionApi,
 } from './lib/api';
 import {
   DashboardSection,
@@ -28,53 +25,11 @@ type PublicPage = 'home' | 'staff-login' | 'patient-login' | 'register';
 export default function App() {
   const [db, setDb] = useState<MediTraceDatabase | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [publicPage, setPublicPage] = useState<PublicPage>('home');
   const [activeSection, setActiveSection] = useState<DashboardSection>('home');
   const [patientSubTab, setPatientSubTab] = useState<PatientSubTab>('register');
   const [labSubTab, setLabSubTab] = useState<LabSubTab>('tests');
-
-  const portalIntentRef = useRef<'staff' | 'patient'>('staff');
-
-  useEffect(() => {
-    const unsubscribe = onIdTokenChanged(auth, async (fbUser) => {
-      if (!fbUser) {
-        setInMemoryAuthToken(null);
-        setCurrentUser(null);
-        setDb(null);
-        setAuthLoading(false);
-        return;
-      }
-
-      try {
-        const token = await fbUser.getIdToken();
-        setInMemoryAuthToken(token);
-        const res = await syncSessionApi(portalIntentRef.current);
-        setCurrentUser(res.user);
-        setDb(res.db);
-        setAuthError(null);
-        setActiveSection('home');
-        setPatientSubTab('register');
-        setLabSubTab(res.user.role === 'LabTechnician' ? 'samples' : 'tests');
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unable to sign in.';
-        setAuthError(message);
-        setInMemoryAuthToken(null);
-        setCurrentUser(null);
-        setDb(null);
-        await signOut(auth).catch(() => {});
-      } finally {
-        setAuthLoading(false);
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
-
-  const handleSetPortalIntent = (intent: 'staff' | 'patient') => {
-    portalIntentRef.current = intent;
-  };
 
   const handleAuthComplete = (user: UserAccount, nextDb: MediTraceDatabase) => {
     setCurrentUser(user);
@@ -85,12 +40,11 @@ export default function App() {
     setLabSubTab(user.role === 'LabTechnician' ? 'samples' : 'tests');
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     setInMemoryAuthToken(null);
     setCurrentUser(null);
     setDb(null);
     setAuthError(null);
-    await signOut(auth).catch(() => {});
     setPublicPage('home');
   };
 
@@ -104,23 +58,11 @@ export default function App() {
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="surface-card px-8 py-6 text-sm font-medium text-[#526071]">
-          Loading MediTrace...
-        </div>
-      </div>
-    );
-  }
-
   if (!currentUser || !db) {
     if (publicPage === 'home') {
       return (
         <HomePage
           onNavigate={(p) => {
-            if (p === 'staff-login') portalIntentRef.current = 'staff';
-            if (p === 'patient-login' || p === 'register') portalIntentRef.current = 'patient';
             setAuthError(null);
             setPublicPage(p);
           }}
@@ -132,11 +74,8 @@ export default function App() {
         mode={publicPage}
         externalError={authError}
         onClearExternalError={() => setAuthError(null)}
-        onSetPortalIntent={handleSetPortalIntent}
         onAuthSuccess={handleAuthComplete}
         onNavigate={(p) => {
-          if (p === 'staff-login') portalIntentRef.current = 'staff';
-          if (p === 'patient-login' || p === 'register') portalIntentRef.current = 'patient';
           setAuthError(null);
           setPublicPage(p);
         }}

@@ -4,6 +4,7 @@ import { MediTraceDatabase, UserAccount } from '../types/meditrace';
 import { getFreeSlotsForDoctor } from '../data/meditraceStore';
 import { bookAppointmentApi, updateAppointmentApi } from '../lib/api';
 import { StatusLabel } from './StatusText';
+import { SearchableSelect } from './SearchableSelect';
 
 interface PatientPortalProps {
   db: MediTraceDatabase;
@@ -268,28 +269,28 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
         <section className="no-print surface-card p-6">
           <h2 className="text-base font-bold text-[#14181F] mb-4">Book an Appointment</h2>
           <form onSubmit={handleBook} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Doctor</label>
-                <select
+                <SearchableSelect
+                  label="Doctor"
                   value={doctorId}
-                  onChange={(e) => {
-                    setDoctorId(e.target.value);
+                  onChange={(val) => {
+                    setDoctorId(val);
                     setSelectedTime('');
                   }}
+                  options={db.physicians.map((doc) => ({
+                    value: String(doc.physician_id),
+                    label: `${doc.full_name} (${doc.specialization})`,
+                    searchText: doc.specialization,
+                  }))}
+                  placeholder="Choose doctor..."
+                  typePlaceholder="Type doctor name or specialty..."
                   required
-                  className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                >
-                  <option value="">Choose doctor...</option>
-                  {db.physicians.map((doc) => (
-                    <option key={doc.physician_id} value={doc.physician_id}>
-                      {doc.full_name} ({doc.specialization})
-                    </option>
-                  ))}
-                </select>
+                  emptyMessage="No matching doctors"
+                />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Date</label>
+                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">Date</label>
                 <input
                   type="date"
                   value={date}
@@ -303,7 +304,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Reason</label>
+                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">Reason</label>
                 <input
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
@@ -434,7 +435,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
               <h2 className="text-base font-bold text-[#14181F]">Portal Account Security</h2>
             </div>
             <p className="text-sm text-[#526071]">
-              Your MediTrace Patient Portal is protected by Google Sign-In.
+              Your MediTrace Patient Portal is protected by your Patient ID and password.
             </p>
             <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4] text-xs space-y-1.5">
               <div>

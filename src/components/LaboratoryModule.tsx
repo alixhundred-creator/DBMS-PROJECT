@@ -14,6 +14,7 @@ import {
   updateSampleStatusApi,
 } from '../lib/api';
 import { StatusLabel } from './StatusText';
+import { SearchableSelect } from './SearchableSelect';
 
 interface LaboratoryModuleProps {
   db: MediTraceDatabase;
@@ -102,6 +103,45 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
       return sample && (sample.status === 'Collected' || sample.status === 'In Progress');
     });
   }, [db.orders, db.samples, db.results]);
+
+  const visitOptions = useMemo(
+    () =>
+      eligibleVisits.map((a) => {
+        const pat = db.patients.find((p) => p.patient_id === a.patient_id);
+        const doc = db.physicians.find((d) => d.physician_id === a.physician_id);
+        return {
+          value: String(a.appointment_id),
+          label: `#${a.appointment_id} | ${a.appointment_date} | ${pat?.first_name ?? ''} ${pat?.last_name ?? ''} (${doc?.full_name ?? ''})`,
+          searchText: `${pat?.phone ?? ''} ${a.start_time} ${a.status}`,
+        };
+      }),
+    [eligibleVisits, db.patients, db.physicians]
+  );
+
+  const testTypeOptions = useMemo(
+    () =>
+      db.testTypes.map((t) => ({
+        value: String(t.test_type_id),
+        label: `${t.test_name} (${t.sample_type} · PKR ${t.price})`,
+        searchText: `${t.sample_type} ${t.unit ?? ''} ${t.test_type_id}`,
+      })),
+    [db.testTypes]
+  );
+
+  const awaitingOrderOptions = useMemo(
+    () =>
+      collectedOrdersAwaitingResult.map((o) => {
+        const appt = db.appointments.find((a) => a.appointment_id === o.appointment_id);
+        const pat = appt ? db.patients.find((p) => p.patient_id === appt.patient_id) : undefined;
+        const tt = db.testTypes.find((t) => t.test_type_id === o.test_type_id);
+        return {
+          value: String(o.order_id),
+          label: `${o.order_ref} | ${pat?.first_name ?? ''} ${pat?.last_name ?? ''} | ${tt?.test_name ?? ''}`,
+          searchText: `${o.order_id} ${pat?.phone ?? ''} ${tt?.sample_type ?? ''}`,
+        };
+      }),
+    [collectedOrdersAwaitingResult, db.appointments, db.patients, db.testTypes]
+  );
 
   const handleOrderTest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -254,49 +294,33 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
                 Assign a diagnostic test to a clinic visit; a barcoded sample is created automatically.
               </p>
             </div>
-            <form onSubmit={handleOrderTest} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <form onSubmit={handleOrderTest} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
-                  Visit (Patient &amp; Date)
-                </label>
-                <select
+                <SearchableSelect
+                  label="Visit (Patient & Date)"
                   value={selectedApptId}
-                  onChange={(e) => setSelectedApptId(e.target.value)}
+                  onChange={setSelectedApptId}
+                  options={visitOptions}
+                  placeholder="Choose visit..."
+                  typePlaceholder="Type visit ID, patient, date, or doctor..."
                   required
-                  className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                >
-                  <option value="">Choose visit...</option>
-                  {eligibleVisits.map((a) => {
-                    const pat = db.patients.find((p) => p.patient_id === a.patient_id);
-                    const doc = db.physicians.find((d) => d.physician_id === a.physician_id);
-                    return (
-                      <option key={a.appointment_id} value={a.appointment_id}>
-                        #{a.appointment_id} | {a.appointment_date} | {pat?.first_name} {pat?.last_name} ({doc?.full_name})
-                      </option>
-                    );
-                  })}
-                </select>
+                  emptyMessage="No matching clinic visits"
+                />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
-                  Diagnostic Test
-                </label>
-                <select
+                <SearchableSelect
+                  label="Diagnostic Test"
                   value={selectedTestId}
-                  onChange={(e) => setSelectedTestId(e.target.value)}
+                  onChange={setSelectedTestId}
+                  options={testTypeOptions}
+                  placeholder="Choose test..."
+                  typePlaceholder="Type test name or sample type..."
                   required
-                  className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                >
-                  <option value="">Choose test...</option>
-                  {db.testTypes.map((t) => (
-                    <option key={t.test_type_id} value={t.test_type_id}>
-                      {t.test_name} ({t.sample_type} · PKR {t.price})
-                    </option>
-                  ))}
-                </select>
+                  emptyMessage="No matching lab tests"
+                />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
+                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">
                   Clinical Note
                 </label>
                 <input
@@ -490,34 +514,21 @@ export const LaboratoryModule: React.FC<LaboratoryModuleProps> = ({
                 Only samples marked Collected or In Progress appear here. Saving completes both the sample and test order.
               </p>
             </div>
-            <form onSubmit={handleSaveResult} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+            <form onSubmit={handleSaveResult} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
-                  Test Order
-                </label>
-                <select
+                <SearchableSelect
+                  label="Test Order"
                   value={resultOrderId}
-                  onChange={(e) => setResultOrderId(e.target.value)}
+                  onChange={setResultOrderId}
+                  options={awaitingOrderOptions}
+                  placeholder="Choose collected order..."
+                  typePlaceholder="Type order ref, patient, or test..."
                   required
-                  className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                >
-                  <option value="">Choose collected order...</option>
-                  {collectedOrdersAwaitingResult.map((o) => {
-                    const appt = db.appointments.find((a) => a.appointment_id === o.appointment_id);
-                    const pat = appt
-                      ? db.patients.find((p) => p.patient_id === appt.patient_id)
-                      : undefined;
-                    const tt = db.testTypes.find((t) => t.test_type_id === o.test_type_id);
-                    return (
-                      <option key={o.order_id} value={o.order_id}>
-                        {o.order_ref} | {pat?.first_name} {pat?.last_name} | {tt?.test_name}
-                      </option>
-                    );
-                  })}
-                </select>
+                  emptyMessage="No matching orders"
+                />
               </div>
               <div>
-                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">
+                <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">
                   Result Value
                 </label>
                 <input

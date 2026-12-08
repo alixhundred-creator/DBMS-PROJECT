@@ -1,4 +1,3 @@
-import { auth } from './firebase';
 import type {
   AppointmentStatus,
   BookingSource,
@@ -16,18 +15,13 @@ export function setInMemoryAuthToken(token: string | null) {
   inMemoryToken = token;
 }
 
-async function getBearerToken(): Promise<string> {
-  if (auth.currentUser) {
-    const fresh = await auth.currentUser.getIdToken();
-    inMemoryToken = fresh;
-    return fresh;
-  }
+function getBearerToken(): string {
   if (inMemoryToken) return inMemoryToken;
   throw new Error('Authentication required. Please sign in.');
 }
 
 async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = await getBearerToken();
+  const token = getBearerToken();
   const res = await fetch(path, {
     ...options,
     headers: {
@@ -43,18 +37,49 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   return data as T;
 }
 
-let inFlightSync: Promise<{ user: UserAccount; db: MediTraceDatabase }> | null = null;
-
-export async function syncSessionApi(portalType: 'staff' | 'patient') {
-  if (!inFlightSync) {
-    inFlightSync = apiRequest<{ user: UserAccount; db: MediTraceDatabase }>('/api/auth/session', {
-      method: 'POST',
-      body: JSON.stringify({ portalType }),
-    }).finally(() => {
-      inFlightSync = null;
-    });
+export async function loginApi(
+  identifier: string,
+  password: string,
+  portalType: 'staff' | 'patient'
+) {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier, password, portalType }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Login failed (${res.status})`);
   }
-  return inFlightSync;
+  setInMemoryAuthToken(data.token);
+  return { user: data.user as UserAccount, db: data.db as MediTraceDatabase };
+}
+
+export async function registerPatientPublicApi(payload: {
+  first_name: string;
+  last_name: string;
+  date_of_birth: string;
+  gender: Gender;
+  phone: string;
+  email?: string;
+  address?: string;
+  password: string;
+}) {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Registration failed (${res.status})`);
+  }
+  setInMemoryAuthToken(data.token);
+  return {
+    user: data.user as UserAccount,
+    patient: data.patient as { patient_id: number },
+    db: data.db as MediTraceDatabase,
+  };
 }
 
 export async function fetchBootstrapApi() {

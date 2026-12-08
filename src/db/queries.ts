@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
-import { getDb, getPool, isPostgresConfigured } from './index.ts';
+import { getDb, getPool, getPostgresConfigError, isPostgresConfigured } from './index.ts';
 import {
   appointments,
   labResults,
@@ -36,10 +36,7 @@ export class HttpError extends Error {
 
 function requireConfiguredDb() {
   if (!isPostgresConfigured()) {
-    throw new HttpError(
-      503,
-      'Neon Postgres DATABASE_URL is not configured yet in .env.local or AI Studio Secrets.'
-    );
+    throw new HttpError(503, getPostgresConfigError());
   }
   return getDb();
 }
@@ -48,6 +45,21 @@ function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
 }
 
 function padRef(prefix: string, num: number): string {
@@ -189,6 +201,7 @@ export async function ensureSeedData(): Promise<void> {
     try {
       await ensureTablesExist();
 
+      await ensureDemoAccountPasswords(db);
       const existingDocs = await db.select({ id: physicians.physician_id }).from(physicians).limit(1);
       if (existingDocs.length > 0) return;
 
@@ -204,22 +217,26 @@ export async function ensureSeedData(): Promise<void> {
         const checkAgain = await tx.select({ id: physicians.physician_id }).from(physicians).limit(1);
         if (checkAgain.length > 0) return;
 
-        const seedHash = hashPassword(crypto.randomBytes(16).toString('hex'));
+        const adminHash = hashPassword('admin123');
+        const recepHash = hashPassword('recep123');
+        const docHash = hashPassword('doc123');
+        const techHash = hashPassword('tech123');
+        const patHash = hashPassword('pat123');
 
         const seedUsersData = [
-          { username: 'clinic_admin', email: OWNER_ADMIN_EMAIL, password_hash: seedHash, full_name: 'Clinic Administrator', role: 'Administrator', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'recep1', email: null, password_hash: seedHash, full_name: 'Sana Malik', role: 'Receptionist', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'dr.ahmed', email: null, password_hash: seedHash, full_name: 'Dr. Ahmed Raza', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'dr.fatima', email: null, password_hash: seedHash, full_name: 'Dr. Fatima Siddiqui', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'dr.kamran', email: null, password_hash: seedHash, full_name: 'Dr. Kamran Ali', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'tech1', email: null, password_hash: seedHash, full_name: 'Imran Qureshi', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'tech2', email: null, password_hash: seedHash, full_name: 'Hina Baig', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
-          { username: 'pat_1', email: 'ali.khan@example.com', password_hash: seedHash, full_name: 'Ali Khan', role: 'Patient', is_active: true, created_at: isoMonthDate(4, 10) },
-          { username: 'pat_2', email: 'ayesha.noor@example.com', password_hash: seedHash, full_name: 'Ayesha Noor', role: 'Patient', is_active: true, created_at: isoMonthDate(3, 12) },
-          { username: 'pat_3', email: null, password_hash: seedHash, full_name: 'Ali Hassan', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 8) },
-          { username: 'pat_4', email: null, password_hash: seedHash, full_name: 'Zainab Fatima', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 19) },
-          { username: 'pat_5', email: 'bilal.a@example.com', password_hash: seedHash, full_name: 'Bilal Ahmed', role: 'Patient', is_active: true, created_at: isoMonthDate(1, 5) },
-          { username: 'pat_6', email: null, password_hash: seedHash, full_name: 'Maryam Sheikh', role: 'Patient', is_active: true, created_at: isoMonthDate(0, 2) },
+          { username: 'admin', email: OWNER_ADMIN_EMAIL, password_hash: adminHash, full_name: 'Clinic Administrator', role: 'Administrator', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'recep1', email: null, password_hash: recepHash, full_name: 'Sana Malik', role: 'Receptionist', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.ahmed', email: null, password_hash: docHash, full_name: 'Dr. Ahmed Raza', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.fatima', email: null, password_hash: docHash, full_name: 'Dr. Fatima Siddiqui', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'dr.kamran', email: null, password_hash: docHash, full_name: 'Dr. Kamran Ali', role: 'Physician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'tech1', email: null, password_hash: techHash, full_name: 'Imran Qureshi', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'tech2', email: null, password_hash: techHash, full_name: 'Hina Baig', role: 'LabTechnician', is_active: true, created_at: isoMonthDate(5, 1) },
+          { username: 'pat_1', email: 'ali.khan@example.com', password_hash: patHash, full_name: 'Ali Khan', role: 'Patient', is_active: true, created_at: isoMonthDate(4, 10) },
+          { username: 'pat_2', email: 'ayesha.noor@example.com', password_hash: patHash, full_name: 'Ayesha Noor', role: 'Patient', is_active: true, created_at: isoMonthDate(3, 12) },
+          { username: 'pat_3', email: null, password_hash: patHash, full_name: 'Ali Hassan', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 8) },
+          { username: 'pat_4', email: null, password_hash: patHash, full_name: 'Zainab Fatima', role: 'Patient', is_active: true, created_at: isoMonthDate(2, 19) },
+          { username: 'pat_5', email: 'bilal.a@example.com', password_hash: patHash, full_name: 'Bilal Ahmed', role: 'Patient', is_active: true, created_at: isoMonthDate(1, 5) },
+          { username: 'pat_6', email: null, password_hash: patHash, full_name: 'Maryam Sheikh', role: 'Patient', is_active: true, created_at: isoMonthDate(0, 2) },
         ];
 
         const insertedUsers = await tx
@@ -362,6 +379,229 @@ export async function ensureSeedData(): Promise<void> {
   })();
 
   return seedPromise;
+}
+
+export async function ensureDemoAccountPasswords(db = requireConfiguredDb()): Promise<void> {
+  const existingClinicAdmin = await db
+    .select()
+    .from(users)
+    .where(eq(users.username, 'clinic_admin'))
+    .limit(1);
+  if (existingClinicAdmin[0]) {
+    const hasAdmin = await db
+      .select({ id: users.user_id })
+      .from(users)
+      .where(eq(users.username, 'admin'))
+      .limit(1);
+    if (hasAdmin.length === 0) {
+      await db
+        .update(users)
+        .set({ username: 'admin', password_hash: hashPassword('admin123') })
+        .where(eq(users.user_id, existingClinicAdmin[0].user_id));
+    }
+  }
+
+  const demoPasswords: Record<string, string> = {
+    admin: 'admin123',
+    recep1: 'recep123',
+    'dr.ahmed': 'doc123',
+    'dr.fatima': 'doc123',
+    'dr.kamran': 'doc123',
+    tech1: 'tech123',
+    tech2: 'tech123',
+    pat_1: 'pat123',
+    pat_2: 'pat123',
+    pat_3: 'pat123',
+    pat_4: 'pat123',
+    pat_5: 'pat123',
+    pat_6: 'pat123',
+  };
+
+  const seededRows = await db
+    .select()
+    .from(users)
+    .where(inArray(users.username, Object.keys(demoPasswords)));
+
+  for (const row of seededRows) {
+    const targetPassword = demoPasswords[row.username];
+    if (targetPassword && !verifyPassword(targetPassword, row.password_hash)) {
+      await db
+        .update(users)
+        .set({ password_hash: hashPassword(targetPassword) })
+        .where(eq(users.user_id, row.user_id));
+    }
+  }
+}
+
+export async function getUserById(userId: number): Promise<UserAccount | null> {
+  try {
+    const db = requireConfiguredDb();
+    const rows = await db.select().from(users).where(eq(users.user_id, userId)).limit(1);
+    return rows[0] ? toSafeUser(rows[0]) : null;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('getUserById failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function loginWithCredentialsDb(input: {
+  identifier: string;
+  password: string;
+  portalType: 'staff' | 'patient';
+}): Promise<UserAccount> {
+  try {
+    const db = requireConfiguredDb();
+    await ensureSeedData();
+
+    const identifierRaw = input.identifier.trim();
+    const password = input.password;
+    if (!identifierRaw || !password) {
+      throw new HttpError(400, 'Please enter both your ID/username and password.');
+    }
+
+    const identifierLower = identifierRaw.toLowerCase();
+    const lookupUsername = identifierLower === 'clinic_admin' ? 'admin' : identifierLower;
+
+    let userRow: typeof users.$inferSelect | undefined;
+
+    // 1. Match by username or email
+    const byUsernameOrEmail = await db
+      .select()
+      .from(users)
+      .where(sql`LOWER(${users.username}) = ${lookupUsername} OR LOWER(${users.email}) = ${lookupUsername}`)
+      .limit(1);
+    userRow = byUsernameOrEmail[0];
+
+    // 2. For patient login, also allow numeric Patient ID (e.g., "1", "2", ... or "#1")
+    if (!userRow && input.portalType === 'patient') {
+      const numericId = Number(identifierRaw.replace(/^#/, ''));
+      if (Number.isInteger(numericId) && numericId > 0) {
+        const patRows = await db
+          .select()
+          .from(patients)
+          .where(eq(patients.patient_id, numericId))
+          .limit(1);
+        if (patRows[0]?.user_id) {
+          const linked = await db
+            .select()
+            .from(users)
+            .where(eq(users.user_id, patRows[0].user_id))
+            .limit(1);
+          userRow = linked[0];
+        }
+      }
+    }
+
+    if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+      throw new HttpError(401, 'Invalid username / ID or password.');
+    }
+
+    if (!userRow.is_active) {
+      throw new HttpError(403, 'This account has been deactivated by a clinic administrator.');
+    }
+
+    if (input.portalType === 'staff' && userRow.role === 'Patient') {
+      throw new HttpError(403, 'Patient accounts must sign in through the Patient Portal.');
+    }
+    if (input.portalType === 'patient' && userRow.role !== 'Patient') {
+      throw new HttpError(403, 'Staff accounts must sign in through Staff Login.');
+    }
+
+    return toSafeUser(userRow);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('loginWithCredentialsDb failed:', error);
+    throw new Error('Sign in failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function registerPatientPublicDb(input: {
+  first_name: string;
+  last_name: string;
+  date_of_birth: string;
+  gender: Gender;
+  phone: string;
+  email?: string;
+  address?: string;
+  password: string;
+}) {
+  try {
+    const db = requireConfiguredDb();
+    await ensureSeedData();
+
+    const first = input.first_name.trim();
+    const last = input.last_name.trim();
+    const phone = input.phone.trim();
+    const cleanEmail = input.email?.trim().toLowerCase() || null;
+    const password = input.password;
+
+    if (!first || !last || !input.date_of_birth || !phone) {
+      throw new HttpError(400, 'First name, last name, date of birth, and phone are required.');
+    }
+    if (!password || password.length < 6) {
+      throw new HttpError(400, 'Password must be at least 6 characters.');
+    }
+
+    if (cleanEmail) {
+      const existingEmail = await db
+        .select({ id: users.user_id })
+        .from(users)
+        .where(sql`LOWER(${users.email}) = ${cleanEmail}`)
+        .limit(1);
+      if (existingEmail.length > 0) {
+        throw new HttpError(409, 'An account with this email address already exists.');
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    return await db.transaction(async (tx) => {
+      const tempUsername = `pat_tmp_${crypto.randomBytes(4).toString('hex')}`;
+      const [insertedUser] = await tx
+        .insert(users)
+        .values({
+          username: tempUsername,
+          email: cleanEmail,
+          password_hash: hashPassword(password),
+          full_name: `${first} ${last}`,
+          role: 'Patient',
+          is_active: true,
+          created_at: today,
+        })
+        .returning();
+
+      const [createdPatient] = await tx
+        .insert(patients)
+        .values({
+          user_id: insertedUser.user_id,
+          first_name: first,
+          last_name: last,
+          date_of_birth: input.date_of_birth,
+          gender: input.gender,
+          phone,
+          email: cleanEmail,
+          address: input.address?.trim() || null,
+          registered_at: today,
+        })
+        .returning();
+
+      const finalUsername = `pat_${createdPatient.patient_id}`;
+      const [finalUser] = await tx
+        .update(users)
+        .set({ username: finalUsername })
+        .where(eq(users.user_id, insertedUser.user_id))
+        .returning();
+
+      return {
+        user: toSafeUser(finalUser),
+        patient: createdPatient,
+      };
+    });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('registerPatientPublicDb failed:', error);
+    throw new Error('Unable to complete patient registration. Please try again later.', { cause: error });
+  }
 }
 
 export async function getUserByUid(uid: string): Promise<UserAccount | null> {

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, Eye, LineChart, Stethoscope, TrendingUp, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, Eye, LineChart, Search, Stethoscope, TrendingUp, X } from 'lucide-react';
 import { AppointmentStatus, DashboardSection, MediTraceDatabase, StaffRole } from '../types/meditrace';
 import { REGISTRATION_FEE, getPhysicianFee } from '../data/meditraceStore';
 import { updateAppointmentApi } from '../lib/api';
+import { StatusLabel } from './StatusText';
 
 interface HomeDashboardProps {
   db: MediTraceDatabase;
@@ -69,7 +70,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Scheduled' | 'Checked-In' | 'Completed'>('ALL');
   const [apptMode, setApptMode] = useState<'daily' | 'monthly'>('daily');
   const [selectedStemIdx, setSelectedStemIdx] = useState<number>(5);
-  const [detailModal, setDetailModal] = useState<'tests' | 'doctors' | null>(null);
+  const [detailModal, setDetailModal] = useState<
+    'patients' | 'appointments' | 'samples' | 'results' | 'tests' | 'doctors' | null
+  >(null);
+  const [modalSearch, setModalSearch] = useState('');
+  const [apptScope, setApptScope] = useState<'today' | 'all'>('today');
+  const [sampleScope, setSampleScope] = useState<'active' | 'all'>('active');
+
+  const openDetailModal = (
+    modal: 'patients' | 'appointments' | 'samples' | 'results' | 'tests' | 'doctors'
+  ) => {
+    setModalSearch('');
+    setApptScope('today');
+    setSampleScope('active');
+    setDetailModal(modal);
+  };
 
   const today = new Date().toISOString().slice(0, 10);
   const greetingName = userName.replace('Clinic ', '').split(' ')[0] || userName;
@@ -409,25 +424,60 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       </div>
 
-      {/* 4 Core KPI Strip */}
+      {/* 4 Core KPI Strip (Clickable with Detail Views) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Total Patients', value: totalPatients, note: 'Registered profiles' },
-          { label: 'Appointments Today', value: appointmentsToday, note: today },
-          { label: 'Samples in Lab', value: samplesInLab, note: 'Pending / processing' },
-          { label: 'Results Reported', value: resultsReported, note: 'Verified lab reports' },
-        ].map((kpi) => (
-          <div key={kpi.label} className="surface-card px-5 py-4 flex items-center justify-between gap-3">
+        {(
+          [
+            {
+              key: 'patients',
+              label: 'Total Patients',
+              value: totalPatients,
+              note: 'Registered profiles',
+            },
+            {
+              key: 'appointments',
+              label: 'Appointments Today',
+              value: appointmentsToday,
+              note: today,
+            },
+            {
+              key: 'samples',
+              label: 'Samples in Lab',
+              value: samplesInLab,
+              note: 'Pending / processing',
+            },
+            {
+              key: 'results',
+              label: 'Results Reported',
+              value: resultsReported,
+              note: 'Verified lab reports',
+            },
+          ] as const
+        ).map((kpi) => (
+          <button
+            key={kpi.key}
+            type="button"
+            onClick={() => openDetailModal(kpi.key)}
+            className="surface-card px-5 py-4 flex items-center justify-between gap-3 text-left w-full cursor-pointer transition-all hover:border-[#14181F] hover:shadow-sm group focus:outline-none focus:ring-2 focus:ring-[#4E69D6]/35"
+          >
             <div>
-              <p className="text-xs font-medium text-[#64748B]">{kpi.label}</p>
+              <p className="text-xs font-medium text-[#64748B] group-hover:text-[#14181F] transition-colors">
+                {kpi.label}
+              </p>
               <p className="text-2xl sm:text-3xl font-light text-[#14181F] font-mono-tabular mt-1">
                 {kpi.value}
               </p>
             </div>
-            <span className="text-[11px] font-mono-tabular text-[#8492A6] text-right">
-              {kpi.note}
-            </span>
-          </div>
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+              <span className="text-[11px] font-mono-tabular text-[#8492A6] text-right">
+                {kpi.note}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4E69D6] group-hover:text-[#14181F] transition-colors">
+                <Eye className="w-3 h-3" />
+                <span>View details</span>
+              </span>
+            </div>
+          </button>
         ))}
       </section>
 
@@ -1137,23 +1187,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </section>
       )}
 
-      {/* Detail Modal: Most Requested Lab Tests OR Doctor Performance */}
+      {/* Detail Modal: KPI Cards, Most Requested Lab Tests, OR Doctor Performance */}
       {detailModal && (
         <div
           className="fixed inset-0 z-50 bg-[#14181F]/45 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setDetailModal(null)}
         >
           <div
-            className="w-full max-w-4xl max-h-[88vh] overflow-y-auto bg-white rounded-[24px] shadow-2xl border border-[#DCE4EE] p-6 sm:p-7 space-y-5"
+            className="w-full max-w-5xl max-h-[88vh] overflow-y-auto bg-white rounded-[24px] shadow-2xl border border-[#DCE4EE] p-6 sm:p-7 space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#E5ECF4] pb-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5B76E8]">
-                  Detailed Analytics Breakdown
+                  {detailModal === 'tests' || detailModal === 'doctors'
+                    ? 'Detailed Analytics Breakdown'
+                    : 'Clinic KPI Breakdown'}
                 </p>
                 <h3 className="text-xl font-bold text-[#14181F] mt-0.5">
-                  {detailModal === 'tests'
+                  {detailModal === 'patients'
+                    ? 'Total Patients — Registered Profiles'
+                    : detailModal === 'appointments'
+                    ? 'Appointments — Schedule & Visit Details'
+                    : detailModal === 'samples'
+                    ? 'Samples in Lab — Specimen Tracking'
+                    : detailModal === 'results'
+                    ? 'Results Reported — Verified Lab Reports'
+                    : detailModal === 'tests'
                     ? 'Most Requested Lab Tests — Full Catalog Details'
                     : 'Doctor Performance — Detailed Clinical Metrics'}
                 </h3>
@@ -1168,7 +1228,601 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </button>
             </div>
 
-            {detailModal === 'tests' ? (
+            {detailModal === 'patients' && (() => {
+              const q = modalSearch.trim().toLowerCase();
+              const filtered = db.patients.filter((p) => {
+                if (!q) return true;
+                return (
+                  String(p.patient_id) === q ||
+                  `${p.first_name} ${p.last_name}`.toLowerCase().includes(q) ||
+                  p.phone.toLowerCase().includes(q) ||
+                  (p.email ?? '').toLowerCase().includes(q)
+                );
+              });
+              const registeredThisMonth = db.patients.filter(
+                (p) => monthKey(p.registered_at) === monthKey(today)
+              ).length;
+              const portalLinked = db.patients.filter((p) => p.user_id !== null || Boolean(p.email)).length;
+
+              return (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Registered</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {db.patients.length}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">New This Month</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {registeredThisMonth}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Portal Accounts</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {portalLinked}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Visits Logged</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {db.appointments.length}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="relative flex-1 min-w-[220px] max-w-sm">
+                      <Search className="w-3.5 h-3.5 text-[#8492A6] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        value={modalSearch}
+                        onChange={(e) => setModalSearch(e.target.value)}
+                        placeholder="Search by ID, name, phone, or email..."
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]"
+                      />
+                    </div>
+                    {role !== 'LabTechnician' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailModal(null);
+                          onNavigateSection('patients');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <span>Open Patients Module</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
+                          <th className="py-2.5 px-3">ID</th>
+                          <th className="py-2.5 px-3">Patient Name</th>
+                          <th className="py-2.5 px-3">Gender / DOB</th>
+                          <th className="py-2.5 px-3">Phone</th>
+                          <th className="py-2.5 px-3">Email</th>
+                          <th className="py-2.5 px-3">Registered</th>
+                          <th className="py-2.5 px-3 text-right">Visits</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F5F9]">
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-[#64748B]">
+                              No patients match your search.
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((p) => {
+                            const visits = db.appointments.filter((a) => a.patient_id === p.patient_id).length;
+                            return (
+                              <tr key={p.patient_id} className="hover:bg-[#F8FAFC]">
+                                <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#526071]">
+                                  #{p.patient_id}
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-[#14181F] whitespace-nowrap">
+                                  {p.first_name} {p.last_name}
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-[#526071] whitespace-nowrap">
+                                  {p.gender} · <span className="font-mono-tabular">{p.date_of_birth}</span>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-[#526071] whitespace-nowrap">
+                                  {p.phone}
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-[#526071] max-w-[180px] truncate">
+                                  {p.email ?? '—'}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-xs text-[#64748B] whitespace-nowrap">
+                                  {p.registered_at}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold text-[#14181F]">
+                                  {visits}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailModal === 'appointments' && (() => {
+              const scoped = (
+                apptScope === 'today'
+                  ? db.appointments.filter((a) => a.appointment_date === today)
+                  : db.appointments
+              )
+                .slice()
+                .sort((a, b) =>
+                  b.appointment_date !== a.appointment_date
+                    ? b.appointment_date.localeCompare(a.appointment_date)
+                    : a.start_time.localeCompare(b.start_time)
+                );
+
+              const q = modalSearch.trim().toLowerCase();
+              const filtered = scoped.filter((a) => {
+                if (!q) return true;
+                const pat = db.patients.find((p) => p.patient_id === a.patient_id);
+                const doc = db.physicians.find((d) => d.physician_id === a.physician_id);
+                const haystack = `#${a.appointment_id} ${a.appointment_date} ${pat?.first_name ?? ''} ${pat?.last_name ?? ''} ${doc?.full_name ?? ''} ${a.status} ${a.booking_source} ${a.reason ?? ''} ${a.diagnosis ?? ''}`.toLowerCase();
+                return haystack.includes(q);
+              });
+
+              const scheduledCnt = scoped.filter((a) => a.status === 'Scheduled').length;
+              const checkedInCnt = scoped.filter((a) => a.status === 'Checked-In').length;
+              const completedCnt = scoped.filter((a) => a.status === 'Completed').length;
+
+              return (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">
+                        {apptScope === 'today' ? "Today's Total" : 'All Appointments'}
+                      </span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {scoped.length}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Scheduled</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {scheduledCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Checked-In</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {checkedInCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Completed</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {completedCnt}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-full">
+                        <button
+                          type="button"
+                          onClick={() => setApptScope('today')}
+                          className={`px-3 py-1 text-xs font-semibold rounded-full cursor-pointer ${
+                            apptScope === 'today' ? 'bg-[#14181F] text-white' : 'text-[#526071]'
+                          }`}
+                        >
+                          Today ({appointmentsToday})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setApptScope('all')}
+                          className={`px-3 py-1 text-xs font-semibold rounded-full cursor-pointer ${
+                            apptScope === 'all' ? 'bg-[#14181F] text-white' : 'text-[#526071]'
+                          }`}
+                        >
+                          All ({db.appointments.length})
+                        </button>
+                      </div>
+                      <div className="relative min-w-[210px]">
+                        <Search className="w-3.5 h-3.5 text-[#8492A6] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          value={modalSearch}
+                          onChange={(e) => setModalSearch(e.target.value)}
+                          placeholder="Search patient, doctor, status..."
+                          className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]"
+                        />
+                      </div>
+                    </div>
+
+                    {role !== 'LabTechnician' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailModal(null);
+                          onNavigateSection('patients');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <span>Manage Appointments</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
+                          <th className="py-2.5 px-3">ID</th>
+                          <th className="py-2.5 px-3">Date &amp; Time</th>
+                          <th className="py-2.5 px-3">Patient</th>
+                          <th className="py-2.5 px-3">Physician</th>
+                          <th className="py-2.5 px-3">Source</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3">Reason / Diagnosis</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F5F9]">
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-[#64748B]">
+                              {apptScope === 'today' && appointmentsToday === 0
+                                ? 'No appointments scheduled for today. Switch to "All" above to view all clinic visits.'
+                                : 'No appointments match your filter.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((a) => {
+                            const pat = db.patients.find((p) => p.patient_id === a.patient_id);
+                            const doc = db.physicians.find((d) => d.physician_id === a.physician_id);
+                            return (
+                              <tr key={a.appointment_id} className="hover:bg-[#F8FAFC]">
+                                <td className="py-2.5 px-3 font-mono-tabular text-[#64748B]">
+                                  #{a.appointment_id}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-xs whitespace-nowrap">
+                                  {a.appointment_date} · {a.start_time}
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-[#14181F] whitespace-nowrap">
+                                  {pat ? `${pat.first_name} ${pat.last_name}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-[#526071] whitespace-nowrap">
+                                  {doc?.full_name ?? '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-[#526071]">{a.booking_source}</td>
+                                <td className="py-2.5 px-3">
+                                  <StatusLabel value={a.status} />
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-[#526071] max-w-[220px] truncate">
+                                  {a.diagnosis ?? a.reason ?? '—'}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailModal === 'samples' && (() => {
+              const isInLab = (s: { status: string }) =>
+                s.status === 'Pending Collection' ||
+                s.status === 'Collected' ||
+                s.status === 'In Progress';
+
+              const scoped = sampleScope === 'active' ? db.samples.filter(isInLab) : db.samples;
+              const q = modalSearch.trim().toLowerCase();
+              const filtered = scoped.filter((s) => {
+                if (!q) return true;
+                const ord = db.orders.find((o) => o.order_id === s.order_id);
+                const appt = ord ? db.appointments.find((a) => a.appointment_id === ord.appointment_id) : undefined;
+                const pat = appt ? db.patients.find((p) => p.patient_id === appt.patient_id) : undefined;
+                const tt = ord ? db.testTypes.find((t) => t.test_type_id === ord.test_type_id) : undefined;
+                const haystack = `${s.barcode} ${ord?.order_ref ?? ''} ${pat?.first_name ?? ''} ${pat?.last_name ?? ''} ${tt?.test_name ?? ''} ${tt?.sample_type ?? ''} ${s.status}`.toLowerCase();
+                return haystack.includes(q);
+              });
+
+              const pendingCnt = db.samples.filter((s) => s.status === 'Pending Collection').length;
+              const collectedCnt = db.samples.filter((s) => s.status === 'Collected').length;
+              const inProgressCnt = db.samples.filter((s) => s.status === 'In Progress').length;
+
+              return (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Active in Lab</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {samplesInLab}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Pending Collection</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {pendingCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Collected</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {collectedCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">In Progress</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {inProgressCnt}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-full">
+                        <button
+                          type="button"
+                          onClick={() => setSampleScope('active')}
+                          className={`px-3 py-1 text-xs font-semibold rounded-full cursor-pointer ${
+                            sampleScope === 'active' ? 'bg-[#14181F] text-white' : 'text-[#526071]'
+                          }`}
+                        >
+                          Active in Lab ({samplesInLab})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSampleScope('all')}
+                          className={`px-3 py-1 text-xs font-semibold rounded-full cursor-pointer ${
+                            sampleScope === 'all' ? 'bg-[#14181F] text-white' : 'text-[#526071]'
+                          }`}
+                        >
+                          All ({db.samples.length})
+                        </button>
+                      </div>
+                      <div className="relative min-w-[210px]">
+                        <Search className="w-3.5 h-3.5 text-[#8492A6] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          value={modalSearch}
+                          onChange={(e) => setModalSearch(e.target.value)}
+                          placeholder="Search barcode, patient, test..."
+                          className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]"
+                        />
+                      </div>
+                    </div>
+
+                    {(role === 'Administrator' || role === 'LabTechnician' || role === 'Physician') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailModal(null);
+                          onNavigateSection('laboratory');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <span>Open Laboratory</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
+                          <th className="py-2.5 px-3">Barcode</th>
+                          <th className="py-2.5 px-3">Order Ref</th>
+                          <th className="py-2.5 px-3">Patient</th>
+                          <th className="py-2.5 px-3">Test &amp; Specimen</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3">Collected At</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F5F9]">
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 text-center text-[#64748B]">
+                              No samples match your filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((s) => {
+                            const ord = db.orders.find((o) => o.order_id === s.order_id);
+                            const appt = ord
+                              ? db.appointments.find((a) => a.appointment_id === ord.appointment_id)
+                              : undefined;
+                            const pat = appt
+                              ? db.patients.find((p) => p.patient_id === appt.patient_id)
+                              : undefined;
+                            const tt = ord
+                              ? db.testTypes.find((t) => t.test_type_id === ord.test_type_id)
+                              : undefined;
+                            return (
+                              <tr key={s.sample_id} className="hover:bg-[#F8FAFC]">
+                                <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#14181F]">
+                                  {s.barcode}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-[#526071]">
+                                  {ord?.order_ref ?? '—'}
+                                </td>
+                                <td className="py-2.5 px-3 font-medium text-[#14181F] whitespace-nowrap">
+                                  {pat ? `${pat.first_name} ${pat.last_name}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-[#526071]">
+                                  {tt ? `${tt.test_name} (${tt.sample_type})` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <StatusLabel value={s.status} />
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-xs text-[#64748B]">
+                                  {s.collected_at ?? 'Pending'}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailModal === 'results' && (() => {
+              const q = modalSearch.trim().toLowerCase();
+              const filtered = db.results.filter((r) => {
+                if (!q) return true;
+                const ord = db.orders.find((o) => o.order_id === r.order_id);
+                const appt = ord
+                  ? db.appointments.find((a) => a.appointment_id === ord.appointment_id)
+                  : undefined;
+                const pat = appt
+                  ? db.patients.find((p) => p.patient_id === appt.patient_id)
+                  : undefined;
+                const tt = ord
+                  ? db.testTypes.find((t) => t.test_type_id === ord.test_type_id)
+                  : undefined;
+                const haystack = `${ord?.order_ref ?? ''} ${pat?.first_name ?? ''} ${pat?.last_name ?? ''} ${tt?.test_name ?? ''} ${r.result_value} ${r.flag} ${r.remarks ?? ''}`.toLowerCase();
+                return haystack.includes(q);
+              });
+              const normalCnt = db.results.filter((r) => r.flag === 'Normal').length;
+              const flaggedCnt = db.results.filter((r) => r.flag !== 'Normal').length;
+              const pendingOrdersCnt = db.orders.filter(
+                (o) => o.status !== 'Completed' && o.status !== 'Cancelled'
+              ).length;
+
+              return (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Total Reported</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {db.results.length}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Normal</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {normalCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Flagged</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {flaggedCnt}
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
+                      <span className="text-[11px] uppercase font-semibold text-[#64748B]">Awaiting Result</span>
+                      <p className="text-2xl font-light text-[#14181F] font-mono-tabular mt-1">
+                        {pendingOrdersCnt}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="relative flex-1 min-w-[220px] max-w-sm">
+                      <Search className="w-3.5 h-3.5 text-[#8492A6] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        value={modalSearch}
+                        onChange={(e) => setModalSearch(e.target.value)}
+                        placeholder="Search order ref, patient, test, or flag..."
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-[#D4DDE8] rounded-xl bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#14181F]"
+                      />
+                    </div>
+                    {(role === 'Administrator' || role === 'LabTechnician' || role === 'Physician') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailModal(null);
+                          onNavigateSection('laboratory');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#14181F] hover:bg-[#262D38] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <span>Open Laboratory</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E5ECF4] text-[11px] uppercase text-[#64748B]">
+                          <th className="py-2.5 px-3">Order Ref</th>
+                          <th className="py-2.5 px-3">Patient</th>
+                          <th className="py-2.5 px-3">Test</th>
+                          <th className="py-2.5 px-3">Result</th>
+                          <th className="py-2.5 px-3">Reference</th>
+                          <th className="py-2.5 px-3">Flag</th>
+                          <th className="py-2.5 px-3">Remarks</th>
+                          <th className="py-2.5 px-3">Entered At</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F5F9]">
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-6 text-center text-[#64748B]">
+                              No lab results match your search.
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map((r) => {
+                            const ord = db.orders.find((o) => o.order_id === r.order_id);
+                            const appt = ord
+                              ? db.appointments.find((a) => a.appointment_id === ord.appointment_id)
+                              : undefined;
+                            const pat = appt
+                              ? db.patients.find((p) => p.patient_id === appt.patient_id)
+                              : undefined;
+                            const tt = ord
+                              ? db.testTypes.find((t) => t.test_type_id === ord.test_type_id)
+                              : undefined;
+                            return (
+                              <tr key={r.result_id} className="hover:bg-[#F8FAFC]">
+                                <td className="py-2.5 px-3 font-mono-tabular font-semibold text-[#14181F]">
+                                  {ord?.order_ref ?? '—'}
+                                </td>
+                                <td className="py-2.5 px-3 font-medium text-[#14181F] whitespace-nowrap">
+                                  {pat ? `${pat.first_name} ${pat.last_name}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-[#526071]">{tt?.test_name ?? '—'}</td>
+                                <td className="py-2.5 px-3 font-mono-tabular whitespace-nowrap">
+                                  {r.result_value} {tt?.unit ?? ''}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-xs text-[#526071]">
+                                  {tt?.reference_range ?? '—'}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <StatusLabel value={r.flag} />
+                                </td>
+                                <td className="py-2.5 px-3 text-xs text-[#526071]">{r.remarks ?? '—'}</td>
+                                <td className="py-2.5 px-3 font-mono-tabular text-xs text-[#64748B] whitespace-nowrap">
+                                  {r.entered_at}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {detailModal === 'tests' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">
@@ -1244,7 +1898,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </table>
                 </div>
               </div>
-            ) : (
+            )}
+
+            {detailModal === 'doctors' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E5ECF4]">

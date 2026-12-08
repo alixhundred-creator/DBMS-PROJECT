@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Response } from 'express';
-import { requireAuth } from './src/middleware/auth.ts';
+import { createSessionToken, requireAuth } from './src/middleware/auth.ts';
 import type { AuthRequest } from './src/middleware/auth.ts';
 import {
   HttpError,
@@ -13,8 +13,9 @@ import {
   createTestOrderDb,
   enterLabResultDb,
   getDatabaseSnapshotForUser,
-  getUserByUid,
-  syncFirebaseUser,
+  getUserById,
+  loginWithCredentialsDb,
+  registerPatientPublicDb,
   togglePhysicianActiveDb,
   toggleUserActiveDb,
   updateAppointmentDb,
@@ -22,11 +23,15 @@ import {
 } from './src/db/queries.ts';
 import type { UserAccount, UserRole } from './src/types/meditrace.ts';
 
-dotenv.config({ path: '.env.local' });
-dotenv.config();
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const hasValidPgEnv =
+  typeof process.env.DATABASE_URL === 'string' &&
+  /^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL);
+dotenv.config({ path: path.resolve(__dirname, '.env.local'), override: !hasValidPgEnv });
+dotenv.config({ path: path.resolve(__dirname, '.env') });
+
 const PORT = Number(process.env.PORT) || 3000;
 
 interface AuthedDbRequest extends AuthRequest {
@@ -35,20 +40,13 @@ interface AuthedDbRequest extends AuthRequest {
 
 const loadDbUser = async (req: AuthedDbRequest, res: Response, next: NextFunction) => {
   try {
-    if (!req.user?.uid) {
-      return res.status(401).json({ error: 'Unauthorized: Missing user identity' });
+    const userId = req.sessionUser?.userId;
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized: Missing session identity' });
     }
-    let dbUser = await getUserByUid(req.user.uid);
-    if (!dbUser && req.user.email) {
-      dbUser = await syncFirebaseUser({
-        uid: req.user.uid,
-        email: req.user.email,
-        displayName: req.user.name,
-        portalType: 'patient',
-      });
-    }
+    const dbUser = await getUserById(userId);
     if (!dbUser) {
-      return res.status(403).json({ error: 'Account not registered.' });
+      return res.status(401).json({ error: 'Session account no longer exists.' });
     }
     if (!dbUser.is_active) {
       return res.status(403).json({ error: 'This account is inactive.' });
@@ -87,25 +85,40 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // Sync Firebase user & load authorized database snapshot
-  app.post('/api/auth/session', requireAuth, async (req: AuthRequest, res: Response) => {
+  // Credential login (Staff username or Patient ID / username + password)
+  app.post('/api/auth/login', async (req, res: Response) => {
     try {
-      const uid = req.user?.uid;
-      const email = req.user?.email;
-      if (!uid || !email) {
-        return res.status(400).json({ error: 'Authenticated Google account email is required.' });
-      }
+      const identifier = String(req.body?.identifier || '');
+      const password = String(req.body?.password || '');
       const portalType = req.body?.portalType === 'staff' ? 'staff' : 'patient';
-      const user = await syncFirebaseUser({
-        uid,
-        email,
-        displayName: req.user?.name,
-        portalType,
-      });
+
+      const user = await loginWithCredentialsDb({ identifier, password, portalType });
+      const token = createSessionToken(user.user_id, user.role);
       const snapshot = await getDatabaseSnapshotForUser(user);
-      res.json({ user, db: snapshot });
+      res.json({ token, user, db: snapshot });
     } catch (err) {
-      handleRouteError(res, err, 'Session initialization failed');
+      handleRouteError(res, err, 'Login failed');
+    }
+  });
+
+  // Public Patient self-registration
+  app.post('/api/auth/register', async (req, res: Response) => {
+    try {
+      const { user, patient } = await registerPatientPublicDb({
+        first_name: String(req.body?.first_name || ''),
+        last_name: String(req.body?.last_name || ''),
+        date_of_birth: String(req.body?.date_of_birth || ''),
+        gender: req.body?.gender || 'Other',
+        phone: String(req.body?.phone || ''),
+        email: req.body?.email ? String(req.body.email) : undefined,
+        address: req.body?.address ? String(req.body.address) : undefined,
+        password: String(req.body?.password || ''),
+      });
+      const token = createSessionToken(user.user_id, user.role);
+      const snapshot = await getDatabaseSnapshotForUser(user);
+      res.status(201).json({ token, user, patient, db: snapshot });
+    } catch (err) {
+      handleRouteError(res, err, 'Registration failed');
     }
   });
 

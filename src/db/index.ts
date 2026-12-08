@@ -9,14 +9,22 @@ declare global {
 }
 
 export function isPostgresConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL);
+  return Boolean(
+    process.env.DATABASE_URL && /^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL)
+  );
+}
+
+export function getPostgresConfigError(): string {
+  const raw = process.env.DATABASE_URL?.trim();
+  if (raw && /^https?:\/\//i.test(raw)) {
+    return 'DATABASE_URL in AI Studio Secrets is currently an https:// Data API URL. Replace it with your Neon postgresql:// connection string in AI Studio Secrets and redeploy.';
+  }
+  return 'Neon Postgres DATABASE_URL is not configured in AI Studio Secrets yet. Add your postgresql:// connection string to DATABASE_URL in Secrets and redeploy.';
 }
 
 export const getPool = (): Pool => {
   if (!isPostgresConfigured()) {
-    throw new Error(
-      'Neon Postgres DATABASE_URL is not configured yet in .env.local or environment secrets.'
-    );
+    throw new Error(getPostgresConfigError());
   }
   if (!global._pgPool) {
     const { postgres } = parseEnv(neonConfig, ['DATABASE_URL']);

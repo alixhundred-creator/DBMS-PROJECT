@@ -29,6 +29,7 @@ import {
   updateAppointmentApi,
 } from '../lib/api';
 import { StatusLabel } from './StatusText';
+import { SearchableSelect } from './SearchableSelect';
 
 interface PatientsModuleProps {
   db: MediTraceDatabase;
@@ -106,6 +107,28 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
           : a.start_time.localeCompare(b.start_time)
       );
   }, [db.appointments, role, physicianRecord]);
+
+  const patientOptions = useMemo(
+    () =>
+      db.patients.map((p) => ({
+        value: String(p.patient_id),
+        label: `#${p.patient_id} · ${p.first_name} ${p.last_name}`,
+        searchText: `${p.phone} ${p.email ?? ''} ${p.patient_id}`,
+      })),
+    [db.patients]
+  );
+
+  const activeDoctorOptions = useMemo(
+    () =>
+      db.physicians
+        .filter((d) => d.is_active)
+        .map((d) => ({
+          value: String(d.physician_id),
+          label: `${d.full_name} (${d.specialization})`,
+          searchText: `${d.specialization} ${d.phone ?? ''}`,
+        })),
+    [db.physicians]
+  );
 
   const handleRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -507,67 +530,57 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                 </button>
               </div>
 
-              <form onSubmit={handleBookAppointment} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Patient</label>
-                  <select
+              <form onSubmit={handleBookAppointment} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-start">
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <SearchableSelect
+                    label="Patient"
                     value={apptPatientId}
-                    onChange={(e) => setApptPatientId(e.target.value)}
+                    onChange={setApptPatientId}
+                    options={patientOptions}
+                    placeholder="Choose patient..."
+                    typePlaceholder="Type patient ID, name, or phone..."
                     required
-                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                  >
-                    <option value="">Choose patient...</option>
-                    {db.patients.map((p) => (
-                      <option key={p.patient_id} value={p.patient_id}>
-                        #{p.patient_id} · {p.first_name} {p.last_name}
-                      </option>
-                    ))}
-                  </select>
+                    emptyMessage="No matching patients"
+                  />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Doctor</label>
-                  <select
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <SearchableSelect
+                    label="Doctor"
                     value={apptDoctorId}
-                    onChange={(e) => setApptDoctorId(e.target.value)}
+                    onChange={setApptDoctorId}
+                    options={activeDoctorOptions}
+                    placeholder="Choose physician..."
+                    typePlaceholder="Type doctor name or specialty..."
                     required
-                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
-                  >
-                    <option value="">Choose physician...</option>
-                    {db.physicians
-                      .filter((d) => d.is_active)
-                      .map((d) => (
-                        <option key={d.physician_id} value={d.physician_id}>
-                          {d.full_name} ({d.specialization})
-                        </option>
-                      ))}
-                  </select>
+                    emptyMessage="No matching doctors"
+                  />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Date</label>
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">Date</label>
                   <input
                     type="date"
                     value={apptDate}
                     onChange={(e) => setApptDate(e.target.value)}
                     required
-                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl"
+                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Time</label>
+                <div className="lg:col-span-2">
+                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">Time</label>
                   <input
                     type="time"
                     value={apptTime}
                     onChange={(e) => setApptTime(e.target.value)}
                     required
-                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl"
+                    className="w-full px-3.5 py-2 text-sm border border-[#D4DDE8] rounded-xl bg-white"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1">Reason</label>
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <label className="block text-xs font-semibold uppercase text-[#526071] mb-1.5">Reason</label>
                   <input
                     value={apptReason}
                     onChange={(e) => setApptReason(e.target.value)}
@@ -576,7 +589,7 @@ export const PatientsModule: React.FC<PatientsModuleProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
+                <div className="sm:col-span-2 lg:col-span-6 flex justify-end">
                   <button
                     type="submit"
                     className={`px-6 py-2.5 text-sm font-semibold text-white rounded-full cursor-pointer ${
