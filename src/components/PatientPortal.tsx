@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { LogOut, Printer, ShieldCheck } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { CalendarCheck2, LogOut, Printer, ShieldCheck, Stethoscope } from 'lucide-react';
 import { MediTraceDatabase, UserAccount } from '../types/meditrace';
 import { getFreeSlotsForDoctor } from '../data/meditraceStore';
 import { bookAppointmentApi, updateAppointmentApi } from '../lib/api';
 import { StatusLabel } from './StatusText';
 import { SearchableSelect } from './SearchableSelect';
+import { FindDoctorSection } from './FindDoctorSection';
 
 interface PatientPortalProps {
   db: MediTraceDatabase;
@@ -24,11 +25,13 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
   const patient = db.patients.find((p) => p.user_id === user.user_id) ||
     db.patients.find((p) => String(p.patient_id) === user.username);
 
+  const [portalView, setPortalView] = useState<'overview' | 'find-doctor'>('overview');
   const [doctorId, setDoctorId] = useState('');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [selectedTime, setSelectedTime] = useState('');
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const bookSectionRef = useRef<HTMLElement>(null);
 
   if (!patient) {
     return (
@@ -116,10 +119,26 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
     }
   };
 
+  const handleSelectDoctorFromDirectory = (physicianId: number) => {
+    const doc = db.physicians.find((d) => d.physician_id === physicianId);
+    setDoctorId(String(physicianId));
+    setSelectedTime('');
+    setPortalView('overview');
+    setMsg({
+      type: 'ok',
+      text: doc
+        ? `${doc.full_name} selected. Choose a date and available slot below to book.`
+        : 'Doctor selected. Choose a date and available slot below.',
+    });
+    window.setTimeout(() => {
+      bookSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
   return (
     <div className="min-h-screen">
-      <header className="no-print bg-[#EDF2F7]/85 backdrop-blur border-b border-[#DCE4EE] px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-2.5 font-bold text-[#14181F]">
+      <header className="no-print bg-[#EDF2F7]/85 backdrop-blur border-b border-[#DCE4EE] px-6 h-16 flex items-center justify-between gap-8">
+        <div className="flex items-center gap-2.5 font-bold text-[#14181F] whitespace-nowrap shrink-0">
           <span className="w-8 h-8 rounded-full bg-white border border-[#DCE4EE] p-1 overflow-hidden flex items-center justify-center shrink-0">
             <img
               src="/assets/aistudio/c01a4dbf74c3b6eb322bab283757962b.jpg_8a129999.jpeg"
@@ -129,14 +148,40 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
           </span>
           <span>MediTrace</span>
         </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span className="text-[#526071]">
-            {patient.first_name} {patient.last_name} · Patient ID #{patient.patient_id}
+
+        <nav className="flex items-center gap-6 text-sm font-medium">
+          <button
+            type="button"
+            onClick={() => setPortalView('overview')}
+            className={`py-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              portalView === 'overview'
+                ? 'text-[#14181F] font-semibold underline underline-offset-8 decoration-2 decoration-[#14181F]'
+                : 'text-[#526071] hover:text-[#14181F]'
+            }`}
+          >
+            My Portal
+          </button>
+          <button
+            type="button"
+            onClick={() => setPortalView('find-doctor')}
+            className={`py-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              portalView === 'find-doctor'
+                ? 'text-[#14181F] font-semibold underline underline-offset-8 decoration-2 decoration-[#14181F]'
+                : 'text-[#526071] hover:text-[#14181F]'
+            }`}
+          >
+            Find a Doctor
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-4 text-sm shrink-0">
+          <span className="hidden sm:inline text-[#526071] whitespace-nowrap">
+            {patient.first_name} {patient.last_name} · ID #{patient.patient_id}
           </span>
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-[#14181F] bg-white border border-[#DCE4EE] rounded-full hover:border-[#14181F] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-[#14181F] bg-white border border-[#DCE4EE] rounded-full hover:border-[#14181F] cursor-pointer whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Logout</span>
@@ -145,6 +190,15 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-8 space-y-6 print-full">
+        {portalView === 'find-doctor' ? (
+          <FindDoctorSection
+            db={db}
+            patientName={`${patient.first_name} ${patient.last_name}`}
+            onSelectDoctorToBook={handleSelectDoctorFromDirectory}
+            onBackToPortal={() => setPortalView('overview')}
+          />
+        ) : (
+          <>
         {msg && (
           <div
             className={`no-print p-3.5 rounded-2xl border text-sm font-medium ${
@@ -157,13 +211,36 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
           </div>
         )}
 
-        <section className="next-up-gradient rounded-[24px] p-7 text-white print-card">
-          <p className="text-xs font-semibold uppercase tracking-wider text-white/80">
-            Patient Portal · ID #{patient.patient_id}
-          </p>
-          <h1 className="text-3xl font-light mt-1 mb-5">
-            Hello, <span className="font-semibold">{patient.first_name} {patient.last_name}</span>
-          </h1>
+        <section className="next-up-gradient rounded-[24px] p-7 text-white print-card space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-white/80">
+                Patient Portal · ID #{patient.patient_id}
+              </p>
+              <h1 className="text-3xl font-light mt-1">
+                Hello, <span className="font-semibold">{patient.first_name} {patient.last_name}</span>
+              </h1>
+            </div>
+            <div className="no-print flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPortalView('find-doctor')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#14181F] hover:bg-[#262D38] rounded-full transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Stethoscope className="w-3.5 h-3.5" />
+                <span>Find a Doctor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => bookSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-[#14181F] bg-white/95 hover:bg-white rounded-full transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <CalendarCheck2 className="w-3.5 h-3.5" />
+                <span>Quick Book</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
             <div>
               <span className="block text-[11px] uppercase text-white/75 font-semibold">Date of Birth</span>
@@ -266,8 +343,23 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
           </section>
         )}
 
-        <section className="no-print surface-card p-6">
-          <h2 className="text-base font-bold text-[#14181F] mb-4">Book an Appointment</h2>
+        <section ref={bookSectionRef} className="no-print surface-card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-bold text-[#14181F]">Book an Appointment</h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Pick a specialist directly or explore doctors by specialty, location, and patient opinions.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPortalView('find-doctor')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#4E69D6] bg-[#7B93F0]/12 hover:bg-[#7B93F0]/22 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Stethoscope className="w-3.5 h-3.5" />
+              <span>Find a Doctor &amp; Compare Opinions &rarr;</span>
+            </button>
+          </div>
           <form onSubmit={handleBook} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
               <div>
@@ -449,6 +541,8 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
             </div>
           </section>
         </div>
+          </>
+        )}
       </main>
     </div>
   );
